@@ -75,8 +75,10 @@ val allToolsList = listOf(
     UtilityTool("pdftools", "PDF Handlers Suite", "14-in-1: Word (.docx), compress, merge, split, grayscale, lock", "Documents", Icons.Default.PictureAsPdf, Color(0xFFEF6C00), "14-IN-1", Screen.PdfTools),
     UtilityTool("pdf2word", "PDF to Word", "Convert any digital or scanned PDF into editable .docx", "Documents", Icons.Default.Description, Color(0xFF1E88E5), "PDF→DOCX", Screen.PdfToWord),
     UtilityTool("pdf_sign_redact", "PDF Sign & Word→PDF", "Sign PDFs, blackout redact & convert Word/TXT to PDF", "Documents", Icons.Default.Draw, Color(0xFF0D47A1), "SIGN/REDACT", Screen.PdfSignRedact),
+    UtilityTool("pdf_editor", "PDF Editor Pro", "Vector editor: edit text, fill AcroForms, highlight, sign & organize pages", "Documents", Icons.Default.EditNote, Color(0xFF1565C0), "VECTOR PRO", Screen.PdfEditor),
     UtilityTool("invoice", "Invoice Maker", "Create professional PDF invoices", "Documents", Icons.Default.Receipt, Color(0xFF00838F), "INVOICES", Screen.InvoiceGenerator),
     UtilityTool("hospital_clerk", "Hospital Clerk & MS Kit", "Official orders, rosters, show causes & letters", "Documents", Icons.Default.LocalHospital, Color(0xFF00796B), "GOVT KP", Screen.HospitalClerkAdmin),
+    UtilityTool("leave_manager", "Leave Manager Pro", "Org employee daily leaves, monthly PDF statements & WhatsApp share", "Documents", Icons.Default.EventAvailable, Color(0xFF6D28D9), "ORG HR", Screen.LeaveManager),
     UtilityTool("duty_rota", "Duty Rota Creator", "Create official Word (.docx) & PDF rosters with header, logo & stamp", "Documents", Icons.Default.TableChart, Color(0xFF0D47A1), "WORD DOCX", Screen.DutyRotaCreator),
     UtilityTool("stamp_sign", "Stamp & Sign", "Freehand draw signature & stamp docs", "Documents", Icons.Default.Gesture, Color(0xFF1976D2), "STAMP", Screen.SignaturePad),
 
@@ -789,6 +791,444 @@ fun OmniPosHeroButton(
                     imageVector = Icons.Default.ArrowForwardIos,
                     contentDescription = "Open OmniPOS",
                     tint = Color(0xFFFF9800),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PdfEditorHeroButton(
+    onClick: () -> Unit
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "pdf_editor_pulse")
+
+    val scale by infiniteTransition.animateFloat(
+        initialValue = 0.98f,
+        targetValue = 1.02f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1750, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "scale"
+    )
+
+    val shimmerTranslate by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1200f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2750, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmer"
+    )
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(onClick = onClick)
+            .testTag("pdf_editor_hero_button"),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF004D40)),
+        border = BorderStroke(1.5.dp, Color(0xFF26A69A)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0xFF00362D),
+                            Color(0xFF00695C),
+                            Color(0xFF004D40)
+                        )
+                    )
+                )
+                .padding(horizontal = 14.dp, vertical = 14.dp)
+        ) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0f),
+                        Color.White.copy(alpha = 0.16f),
+                        Color.White.copy(alpha = 0f)
+                    ),
+                    start = Offset(shimmerTranslate - 300f, 0f),
+                    end = Offset(shimmerTranslate, size.height)
+                )
+                drawRect(brush = brush)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .background(Color(0xFF64FFDA).copy(alpha = 0.18f), CircleShape)
+                            .border(1.5.dp, Color(0xFF64FFDA), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.EditNote,
+                            contentDescription = "PDF Editor Pro",
+                            tint = Color(0xFF64FFDA),
+                            modifier = Modifier.size(25.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Start
+                        ) {
+                            Text(
+                                text = "PDF Editor Pro",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                color = Color(0xFF64FFDA),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "VECTOR PRO",
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF00362D),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Edit Vector Text, AcroForms, Highlight, Sign & Organize",
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = Color.White.copy(alpha = 0.88f)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Default.ArrowForwardIos,
+                    contentDescription = "Open PDF Editor Pro",
+                    tint = Color(0xFF64FFDA),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun EdgeScannerHeroButton(
+    onClick: () -> Unit
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "edge_scanner_pulse")
+
+    val scale by infiniteTransition.animateFloat(
+        initialValue = 0.98f,
+        targetValue = 1.02f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1850, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "scale"
+    )
+
+    val shimmerTranslate by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1200f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(3100, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmer"
+    )
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(onClick = onClick)
+            .testTag("edge_scanner_hero_button"),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF0C4A6E)),
+        border = BorderStroke(1.5.dp, Color(0xFF38BDF8)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0xFF0F172A),
+                            Color(0xFF0369A1),
+                            Color(0xFF0C4A6E)
+                        )
+                    )
+                )
+                .padding(horizontal = 14.dp, vertical = 14.dp)
+        ) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0f),
+                        Color.White.copy(alpha = 0.16f),
+                        Color.White.copy(alpha = 0f)
+                    ),
+                    start = Offset(shimmerTranslate - 300f, 0f),
+                    end = Offset(shimmerTranslate, size.height)
+                )
+                drawRect(brush = brush)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .background(Color(0xFF38BDF8).copy(alpha = 0.2f), CircleShape)
+                            .border(1.5.dp, Color(0xFF38BDF8), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DocumentScanner,
+                            contentDescription = "Edge Scanner",
+                            tint = Color(0xFF7DD3FC),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Start
+                        ) {
+                            Text(
+                                text = "Edge Document Scanner",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                color = Color(0xFF38BDF8),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "HD SCAN",
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF0F172A),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Camera Scan, Auto-Crop, Enhance Filters & Instant PDF",
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = Color.White.copy(alpha = 0.88f)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Default.ArrowForwardIos,
+                    contentDescription = "Open Edge Scanner",
+                    tint = Color(0xFF7DD3FC),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun LeaveManagerHeroButton(
+    onClick: () -> Unit
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "leave_manager_pulse")
+
+    val scale by infiniteTransition.animateFloat(
+        initialValue = 0.98f,
+        targetValue = 1.02f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "scale"
+    )
+
+    val shimmerTranslate by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1200f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmer"
+    )
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(onClick = onClick)
+            .testTag("leave_manager_hero_button"),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF4C1D95)),
+        border = BorderStroke(1.5.dp, Color(0xFFFBBF24)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0xFF3B0764),
+                            Color(0xFF6D28D9),
+                            Color(0xFF4338CA)
+                        )
+                    )
+                )
+                .padding(horizontal = 14.dp, vertical = 14.dp)
+        ) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0f),
+                        Color.White.copy(alpha = 0.16f),
+                        Color.White.copy(alpha = 0f)
+                    ),
+                    start = Offset(shimmerTranslate - 300f, 0f),
+                    end = Offset(shimmerTranslate, size.height)
+                )
+                drawRect(brush = brush)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .background(Color(0xFFFBBF24).copy(alpha = 0.2f), CircleShape)
+                            .border(1.5.dp, Color(0xFFFBBF24), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.EventAvailable,
+                            contentDescription = "Leave Manager Pro",
+                            tint = Color(0xFFFDE68A),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Start
+                        ) {
+                            Text(
+                                text = "Leave Manager Pro",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                color = Color(0xFFFBBF24),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "ORG HR PDF",
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF1E1B4B),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Daily Staff Leave Register, Monthly PDF & WhatsApp Share",
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = Color.White.copy(alpha = 0.88f)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Default.ArrowForwardIos,
+                    contentDescription = "Open Leave Manager Pro",
+                    tint = Color(0xFFFDE68A),
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -1510,6 +1950,21 @@ fun DashboardScreen(
             // Beautiful Animated OmniPOS Enterprise Suite Hero CTA
             OmniPosHeroButton(
                 onClick = { viewModel.navigateTo(Screen.InvoiceGenerator) }
+            )
+
+            // Beautiful Animated PDF Editor Pro Hero CTA (One-tap Vector & AcroForm Editor)
+            PdfEditorHeroButton(
+                onClick = { viewModel.navigateTo(Screen.PdfEditor) }
+            )
+
+            // Beautiful Animated Edge Document Scanner Hero CTA
+            EdgeScannerHeroButton(
+                onClick = { viewModel.navigateTo(Screen.DocumentScanner) }
+            )
+
+            // Beautiful Animated Leave Manager Pro Hero CTA
+            LeaveManagerHeroButton(
+                onClick = { viewModel.navigateTo(Screen.LeaveManager) }
             )
 
             // Modern Search & Utilities Portal (Replaces old Quick Action Grid)

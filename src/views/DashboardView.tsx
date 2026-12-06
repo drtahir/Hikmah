@@ -7,7 +7,7 @@ import { StorageService } from '../services/storage';
 import {
   Sun, Sunrise, Sunset, Moon, Briefcase, Edit3, Calendar, Star,
   TrendingDown, TrendingUp, Flag, BookOpen, QrCode, FileText, Store,
-  ChevronRight, Search, X, Clock, Receipt, CheckCircle2
+  ChevronRight, Search, X, Clock, Receipt, CheckCircle2, FileEdit, Scan, CalendarCheck2
 } from 'lucide-react';
 
 interface DashboardViewProps {
@@ -336,6 +336,75 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
             <ChevronRight className="w-4 h-4 text-[#FFB74D] shrink-0 group-hover:translate-x-0.5 transition-transform" />
+          </div>
+        </button>
+
+        {/* PDF Editor Pro Hero (Animated Shimmer, Deep Teal & Mint) */}
+        <button
+          onClick={() => onNavigate('PdfEditor')}
+          className="w-full text-left relative overflow-hidden rounded-2xl bg-linear-to-r from-[#00362D] via-[#00695C] to-[#004D40] text-white p-3.5 border border-[#64FFDA]/85 shadow-md hover:brightness-110 transition group"
+        >
+          <div className="pointer-events-none absolute inset-0 -skew-x-12 bg-linear-to-r from-transparent via-white/15 to-transparent animate-hero-shimmer" />
+          <div className="relative flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-full bg-[#64FFDA]/20 border border-[#64FFDA] flex items-center justify-center shrink-0 animate-pulse">
+                <FileEdit className="w-5 h-5 text-[#64FFDA]" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-sm truncate">PDF Editor Pro</span>
+                  <span className="px-1.5 py-0.5 rounded bg-[#64FFDA] text-[#00362D] text-[9px] font-extrabold shrink-0">VECTOR PRO</span>
+                </div>
+                <p className="text-[11px] text-white/90 truncate mt-0.5">Edit Text, AcroForms, Highlight, Sign, Redact & Organize Pages</p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[#64FFDA] shrink-0 group-hover:translate-x-0.5 transition-transform" />
+          </div>
+        </button>
+
+        {/* Edge Document Scanner Hero (Animated Shimmer, Cobalt & Sky Cyan) */}
+        <button
+          onClick={() => onNavigate('DocumentScanner')}
+          className="w-full text-left relative overflow-hidden rounded-2xl bg-linear-to-r from-[#0F172A] via-[#0369A1] to-[#0C4A6E] text-white p-3.5 border border-[#38BDF8]/85 shadow-md hover:brightness-110 transition group"
+        >
+          <div className="pointer-events-none absolute inset-0 -skew-x-12 bg-linear-to-r from-transparent via-white/15 to-transparent animate-hero-shimmer" />
+          <div className="relative flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-full bg-[#38BDF8]/20 border border-[#38BDF8] flex items-center justify-center shrink-0 animate-pulse">
+                <Scan className="w-5 h-5 text-[#7DD3FC]" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-sm truncate">Edge Document Scanner</span>
+                  <span className="px-1.5 py-0.5 rounded bg-[#38BDF8] text-[#0F172A] text-[9px] font-extrabold shrink-0">HD SCAN</span>
+                </div>
+                <p className="text-[11px] text-white/90 truncate mt-0.5">Auto-Crop Camera Scan, Enhance Filters & Instant PDF Export</p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[#7DD3FC] shrink-0 group-hover:translate-x-0.5 transition-transform" />
+          </div>
+        </button>
+
+        {/* Leave Manager Pro Hero (Animated Shimmer, Royal Violet & Amber Gold) */}
+        <button
+          onClick={() => onNavigate('LeaveManager')}
+          className="w-full text-left relative overflow-hidden rounded-2xl bg-linear-to-r from-[#3B0764] via-[#6D28D9] to-[#4338CA] text-white p-3.5 border border-[#FBBF24]/85 shadow-md hover:brightness-110 transition group"
+        >
+          <div className="pointer-events-none absolute inset-0 -skew-x-12 bg-linear-to-r from-transparent via-white/15 to-transparent animate-hero-shimmer" />
+          <div className="relative flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-full bg-[#FBBF24]/20 border border-[#FBBF24] flex items-center justify-center shrink-0 animate-pulse">
+                <CalendarCheck2 className="w-5 h-5 text-[#FDE68A]" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-sm truncate">Leave Manager Pro</span>
+                  <span className="px-1.5 py-0.5 rounded bg-[#FBBF24] text-[#1E1B4B] text-[9px] font-extrabold shrink-0">ORG HR PDF</span>
+                </div>
+                <p className="text-[11px] text-white/90 truncate mt-0.5">Daily Staff Leave Register, Monthly PDF & WhatsApp Share</p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[#FDE68A] shrink-0 group-hover:translate-x-0.5 transition-transform" />
           </div>
         </button>
       </section>

@@ -68,6 +68,9 @@ import { IslamicDailyView } from './views/IslamicDailyView';
 import { ClinicalScoresView } from './views/ClinicalScoresView';
 import { VideoAudioView } from './views/VideoAudioView';
 import { PdfSignRedactView } from './views/PdfSignRedactView';
+import { PdfEditorView } from './views/PdfEditorView';
+import { LeaveManagerView } from './views/LeaveManagerView';
+import { DocumentScannerView } from './views/DocumentScannerView';
 
 const SECURITY_SCREENS: ScreenType[] = [
   'SecurityHub', 'PinVault', 'AppLock', 'CalculatorVault', 'PhotoVault',
@@ -200,6 +203,8 @@ export const App: React.FC = () => {
         return <PdfSuiteView {...commonDocProps} initialToolId="PDF_TO_WORD" />;
       case 'PdfSignRedact':
         return <PdfSignRedactView showToast={showToast} />;
+      case 'PdfEditor':
+        return <PdfEditorView showToast={showToast} onOpenPdfToWord={() => navigateTo('PdfToWord')} />;
 
       // Medical & Clinical
       case 'AnatomyAtlas': return <AnatomyAtlasView />;
@@ -238,6 +243,7 @@ export const App: React.FC = () => {
       case 'CvBuilder': return <CvResumeBuilderView {...commonDocProps} />;
       case 'DutyRotaCreator': return <DutyRotaCreatorView {...commonDocProps} />;
       case 'HospitalClerkAdmin': return <HospitalClericalAdminView {...commonDocProps} />;
+      case 'LeaveManager': return <LeaveManagerView showToast={showToast} />;
       case 'InvoiceGenerator': return <InvoiceGeneratorView {...commonDocProps} onHome={() => navigateTo('Dashboard')} />;
 
       // Utilities
@@ -260,6 +266,7 @@ export const App: React.FC = () => {
       case 'ImageToXls':
       case 'ImageToWord':
       case 'DocumentScanner':
+        return <DocumentScannerView onBack={navigateBack} showToast={showToast} />;
       case 'IdCardScanner':
       case 'PassportScanner':
       case 'PassportPhotoStudio':
@@ -325,7 +332,7 @@ export const App: React.FC = () => {
             : 'max-w-7xl md:rounded-3xl md:border md:border-slate-300 dark:md:border-slate-800 md:shadow-xl'
         }`}
       >
-        {currentScreen !== 'InvoiceGenerator' && (
+        {currentScreen !== 'InvoiceGenerator' && currentScreen !== 'DocumentScanner' && (
           <Header
             currentScreen={currentScreen}
             onNavigate={navigateTo}
@@ -339,7 +346,13 @@ export const App: React.FC = () => {
           />
         )}
 
-        <main className={currentScreen === 'InvoiceGenerator' ? 'flex-1 flex flex-col overflow-hidden' : 'flex-1 px-3.5 sm:px-5 py-4 overflow-y-auto'}>
+        <main
+          className={
+            currentScreen === 'InvoiceGenerator' || currentScreen === 'DocumentScanner'
+              ? 'flex-1 flex flex-col overflow-hidden'
+              : 'flex-1 px-3.5 sm:px-5 py-4 overflow-y-auto'
+          }
+        >
           {renderScreen()}
         </main>
 

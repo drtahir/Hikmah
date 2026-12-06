@@ -75,9 +75,11 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FirstPage
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LastPage
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.RotateRight
@@ -234,6 +236,11 @@ fun EdgeScannerReorderPagesView(
     initialPages: List<Bitmap>,
     documentTitle: String,
     originalDocId: String? = null,
+    watermarkConfig: ScannerWatermarkConfig = ScannerWatermarkConfig(),
+    pdfQualityMode: PdfQualityMode = PdfQualityMode.HD,
+    searchableOcrEnabled: Boolean = true,
+    pdfPassword: String = "",
+    onOpenPdfOptions: (() -> Unit)? = null,
     onSaveFinished: (title: String, reorderedPages: List<Bitmap>, savedPdfUri: Uri?) -> Unit,
     onBack: () -> Unit,
     onRequestCameraCapture: () -> Unit = {}
@@ -259,6 +266,14 @@ fun EdgeScannerReorderPagesView(
     var isGridView by remember { mutableStateOf(true) }
     var isProcessingLoading by remember { mutableStateOf(false) }
     var processingMessage by remember { mutableStateOf("") }
+
+    // Local fallback PDF options state when caller doesn't host its own options dialog
+    var localQualityMode by remember(pdfQualityMode) { mutableStateOf(pdfQualityMode) }
+    var localSearchableOcr by remember(searchableOcrEnabled) { mutableStateOf(searchableOcrEnabled) }
+    var localPdfPassword by remember(pdfPassword) { mutableStateOf(pdfPassword) }
+    var localWatermarkConfig by remember(watermarkConfig) { mutableStateOf(watermarkConfig) }
+    var showLocalPdfOptionsDialog by remember { mutableStateOf(false) }
+    var showLocalWatermarkDialog by remember { mutableStateOf(false) }
 
     // Export success state
     var exportedPdfUri by remember { mutableStateOf<Uri?>(null) }
@@ -375,18 +390,35 @@ fun EdgeScannerReorderPagesView(
         onBack()
     }
 
-    // Save and compile PDF
+    // Save and compile PDF (with Tier 2 compression, dual-layer searchable OCR, watermarks & optional password lock)
     fun performSaveAndExport() {
         if (pages.isEmpty()) {
             Toast.makeText(context, "Document has no pages to export!", Toast.LENGTH_SHORT).show()
             return
         }
+        val activeWm = if (onOpenPdfOptions != null) watermarkConfig else localWatermarkConfig
+        val activeQual = if (onOpenPdfOptions != null) pdfQualityMode else localQualityMode
+        val activeOcr = if (onOpenPdfOptions != null) searchableOcrEnabled else localSearchableOcr
+        val activePwd = if (onOpenPdfOptions != null) pdfPassword else localPdfPassword
+
         isProcessingLoading = true
-        processingMessage = "Compiling ${pages.size} reordered pages into PDF..."
+        processingMessage = if (activeOcr) {
+            "Building searchable ${activeQual.label} PDF (${pages.size} pages)..."
+        } else {
+            "Compiling ${pages.size} reordered pages into PDF..."
+        }
 
         coroutineScope.launch(Dispatchers.IO) {
             val bitmapList = pages.map { it.bitmap }
-            val uri = DocumentEdgeProcessor.savePdfToPhoneStorage(context, bitmapList, currentTitle)
+            val uri = exportSearchableProtectedPdf(
+                context = context,
+                bitmaps = bitmapList,
+                title = currentTitle,
+                qualityMode = activeQual,
+                watermarkConfig = activeWm,
+                searchableOcr = activeOcr,
+                password = activePwd
+            ) ?: DocumentEdgeProcessor.savePdfToPhoneStorage(context, bitmapList, currentTitle)
             withContext(Dispatchers.Main) {
                 isProcessingLoading = false
                 if (uri != null) {
@@ -627,6 +659,88 @@ fun EdgeScannerReorderPagesView(
                     ) {
                         Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                         Text("Add Pages", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                // Stitch Long Image
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFF334155),
+                    modifier = Modifier.clickable(enabled = pages.isNotEmpty()) {
+                        isProcessingLoading = true
+                        processingMessage = "Stitching ${pages.size} pages into long scroll JPG..."
+                        coroutineScope.launch {
+                            val longUri = stitchBitmapsToLongImage(context, pages.map { it.bitmap }, currentTitle)
+                            isProcessingLoading = false
+                            if (longUri != null) {
+                                Toast.makeText(context, "Long scroll image saved to Pictures/Hikmahscanner!", Toast.LENGTH_LONG).show()
+                            } else {
+                                Toast.makeText(context, "Failed to stitch long image.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.ViewAgenda, contentDescription = null, tint = Color(0xFFA78BFA), modifier = Modifier.size(16.dp))
+                        Text("Long Image", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                // A4 2-up / 4-up Collage
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFF334155),
+                    modifier = Modifier.clickable(enabled = pages.size >= 2) {
+                        isProcessingLoading = true
+                        processingMessage = "Building A4 multi-item collage sheet..."
+                        coroutineScope.launch(Dispatchers.Default) {
+                            val sheet = compositeIdOrCollageA4(pages.take(4).map { it.bitmap }, isCollageGrid = true)
+                            withContext(Dispatchers.Main) {
+                                pages.add(0, EdgeScanPage(bitmap = sheet, label = "A4 Collage"))
+                                isProcessingLoading = false
+                                Toast.makeText(context, "A4 Collage sheet added as Page #1!", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.GridOn, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(16.dp))
+                        Text("A4 Collage", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                // PDF Options & Password Lock
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFF1E3A8A),
+                    modifier = Modifier.clickable {
+                        if (onOpenPdfOptions != null) {
+                            onOpenPdfOptions()
+                        } else {
+                            showLocalPdfOptionsDialog = true
+                        }
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFF93C5FD), modifier = Modifier.size(16.dp))
+                        Text(
+                            text = if (pdfPassword.isNotBlank() || localPdfPassword.isNotBlank()) "PDF Locked" else "PDF Lock/Size",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
 
@@ -1523,6 +1637,30 @@ fun EdgeScannerReorderPagesView(
                     }
                 }
             }
+        )
+    }
+
+    if (showLocalPdfOptionsDialog) {
+        PdfExportOptionsDialog(
+            qualityMode = localQualityMode,
+            searchableOcr = localSearchableOcr,
+            pdfPassword = localPdfPassword,
+            watermarkEnabled = localWatermarkConfig.enabled,
+            onSaveSettings = { q, ocr, pwd ->
+                localQualityMode = q
+                localSearchableOcr = ocr
+                localPdfPassword = pwd
+            },
+            onOpenWatermark = { showLocalWatermarkDialog = true },
+            onDismiss = { showLocalPdfOptionsDialog = false }
+        )
+    }
+
+    if (showLocalWatermarkDialog) {
+        WatermarkSettingsDialog(
+            config = localWatermarkConfig,
+            onApply = { localWatermarkConfig = it },
+            onDismiss = { showLocalWatermarkDialog = false }
         )
     }
 }

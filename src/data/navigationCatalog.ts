@@ -26,6 +26,7 @@ export const ALL_SUITE_MODULES: ModuleItem[] = [
   { id: 'pdftools', title: 'PDF Handlers Suite', shortTitle: 'PDF Tools', description: '14-in-1: Word (.docx), compress, merge, split, numbers, grayscale, lock', category: 'Documents', badge: '14-IN-1', colorHex: '#EF6C00', screen: 'PdfTools' },
   { id: 'pdf2word', title: 'PDF to Word', shortTitle: 'PDF to Word', description: 'Convert any digital or scanned PDF into editable Word (.docx)', category: 'Documents', badge: 'PDF→DOCX', colorHex: '#1E88E5', screen: 'PdfToWord' },
   { id: 'pdf_sign_redact', title: 'PDF Sign & Word→PDF', shortTitle: 'Sign & Redact', description: 'Sign PDFs, blackout redact & convert Word/TXT to PDF', category: 'Documents', badge: 'SIGN/REDACT', colorHex: '#0D47A1', screen: 'PdfSignRedact' },
+  { id: 'pdf_editor', title: 'PDF Editor Pro', shortTitle: 'PDF Editor', description: 'Edit vector text, highlight, fill forms, sign & organize pages', category: 'Documents', badge: 'VECTOR PRO', colorHex: '#00695C', screen: 'PdfEditor' },
   { id: 'img2pdf', title: 'Image to PDF', shortTitle: 'Img to PDF', description: 'Compile images into single PDF file', category: 'Documents', badge: 'PDF CONV', colorHex: '#E53935', screen: 'ImageToPdf' },
   { id: 'img2xls', title: 'Image to Excel', shortTitle: 'Img to XLS', description: 'Convert tables to spreadsheet via OCR', category: 'Documents', badge: 'OCR AI', colorHex: '#2E7D32', screen: 'ImageToXls' },
   { id: 'img2word', title: 'Image to Word', shortTitle: 'Img to Word', description: 'Convert images to DOCX files via OCR', category: 'Documents', badge: 'DOCX CONV', colorHex: '#1565C0', screen: 'ImageToWord' },
@@ -37,6 +38,7 @@ export const ALL_SUITE_MODULES: ModuleItem[] = [
   { id: 'assignment_ocr', title: 'Handwritten Assignment & OCR', shortTitle: 'Assignment OCR', description: 'Offline Photo OCR & text to handwritten ruled notebook PDF', category: 'Documents', badge: 'HANDWRITING', colorHex: '#5E35B1', screen: 'AssignmentOcrStudio' },
   { id: 'invoice', title: 'OmniPOS Invoice', shortTitle: 'Invoices', description: 'Create professional PDF invoices', category: 'Documents', badge: 'INVOICES', colorHex: '#00838F', screen: 'InvoiceGenerator' },
   { id: 'hospital_clerk', title: 'Hospital Clerk & MS Kit', shortTitle: 'Clerk Kit', description: 'Official orders, rosters, show causes & letters', category: 'Documents', badge: 'GOVT KP', colorHex: '#00796B', screen: 'HospitalClerkAdmin' },
+  { id: 'leave_manager', title: 'Leave Manager Pro', shortTitle: 'Leave Tracker', description: 'Org employee daily leaves, monthly PDF statements & WhatsApp share', category: 'Documents', badge: 'ORG HR', colorHex: '#6D28D9', screen: 'LeaveManager' },
   { id: 'duty_rota', title: 'Duty Rota Creator', shortTitle: 'Duty Rota', description: 'Create official Word (.docx) & PDF rosters with header, logo & stamp', category: 'Documents', badge: 'WORD DOCX', colorHex: '#0D47A1', screen: 'DutyRotaCreator' },
   { id: 'stamp_sign', title: 'Stamp & Sign', shortTitle: 'Stamp/Sign', description: 'Freehand draw signature & stamp docs', category: 'Documents', badge: 'STAMP', colorHex: '#1976D2', screen: 'SignaturePad' },
 

@@ -526,6 +526,9 @@ fun MultiImageImportPickerView(
                             listOf(
                                 ScanFilter.ENHANCE,
                                 ScanFilter.MAGIC_PRO,
+                                ScanFilter.TEST_PAPER,
+                                ScanFilter.WHITEBOARD,
+                                ScanFilter.DE_MOIRE,
                                 ScanFilter.BW,
                                 ScanFilter.GRAYSCALE,
                                 ScanFilter.LIGHTEN,

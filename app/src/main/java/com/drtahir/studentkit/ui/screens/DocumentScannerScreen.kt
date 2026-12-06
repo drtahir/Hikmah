@@ -63,6 +63,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -130,6 +131,8 @@ import android.os.ParcelFileDescriptor
 import com.drtahir.studentkit.data.DocCorners
 import com.drtahir.studentkit.data.DocumentEdgeProcessor
 import com.drtahir.studentkit.data.DocumentEdgeProcessor.ScanFilter
+import com.drtahir.studentkit.data.QrDecodeResult
+import com.drtahir.studentkit.data.RobustQrDecoder
 import com.drtahir.studentkit.viewmodel.StudentKitViewModel
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -675,13 +678,10 @@ fun compositeIdCard(front: Bitmap, back: Bitmap?): Bitmap {
 }
 
 /**
- * Splits an open 2-page book spread into separate Left Page and Right Page bitmaps.
+ * Dewarps curved book gutter shadows & splits an open 2-page spread into Left & Right pages.
  */
 fun splitBookSpread(spread: Bitmap): Pair<Bitmap, Bitmap> {
-    val mid = (spread.width / 2).coerceAtLeast(1)
-    val left = Bitmap.createBitmap(spread, 0, 0, mid, spread.height)
-    val right = Bitmap.createBitmap(spread, mid, 0, spread.width - mid, spread.height)
-    return Pair(left, right)
+    return DocumentEdgeProcessor.dewarpAndSplitBookSpread(spread)
 }
 
 /**
@@ -708,19 +708,73 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
     var currentRotation by remember { mutableFloatStateOf(0f) }
     var isComparingOriginal by remember { mutableStateOf(false) }
 
-    // Mode Strip State: "Scan", "Extract Text", "To Word", "Sign", "Smart Erase", "ID Cards", "Book"
+    // Mode Strip State: "Test Paper", "Whiteboard", "Receipt", "QR / Barcode", "A4 Collage", "Extract Text", "To Word", "To PPT", "To Excel", "Translate", "AI Summary", "Sign", "Scan", "Smart Erase", "ID Cards", "Book"
     var featureMode by remember { mutableStateOf("Scan") }
     var showAllFeaturesModal by remember { mutableStateOf(false) }
 
-    // ID Card Scan State
+    // ID Card & A4 Collage State
     var idCardStep by remember { mutableIntStateOf(1) } // 1 = Front, 2 = Back
     var idCardFrontBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var idTemplateType by remember { mutableStateOf(IdTemplateType.CNIC) }
+    val collageQueue = remember { mutableStateListOf<Bitmap>() }
+
+    // Tier 2 Security Watermark, Compression, Searchable OCR & PDF Lock States
+    var watermarkConfig by remember { mutableStateOf(ScannerWatermarkConfig()) }
+    var showWatermarkDialog by remember { mutableStateOf(false) }
+    var pdfQualityMode by remember { mutableStateOf(PdfQualityMode.HD) }
+    var searchableOcrEnabled by remember { mutableStateOf(true) }
+    var pdfPassword by remember { mutableStateOf("") }
+    var showPdfOptionsDialog by remember { mutableStateOf(false) }
+
+    // Tier 2 QR / Barcode, Receipt Parser & PDF Merge/Split Toolbox States
+    var showQrDialog by remember { mutableStateOf(false) }
+    var qrDecodeResult by remember { mutableStateOf<QrDecodeResult?>(null) }
+    var isQrLoading by remember { mutableStateOf(false) }
+
+    var showReceiptDialog by remember { mutableStateOf(false) }
+    var receiptParseResult by remember { mutableStateOf<ReceiptParseModel?>(null) }
+    var isReceiptLoading by remember { mutableStateOf(false) }
+    var receiptError by remember { mutableStateOf<String?>(null) }
+
+    var showPdfToolboxDialog by remember { mutableStateOf(false) }
 
     // Word Export State
     var showWordExportDialog by remember { mutableStateOf(false) }
     var exportedDocxUri by remember { mutableStateOf<Uri?>(null) }
     var wordExtractedText by remember { mutableStateOf("") }
     var isWordProcessing by remember { mutableStateOf(false) }
+
+    // Tier 1 AI & Office Export States (Multi-script OCR, Translate, Summary/Q&A, PPTX, XLSX)
+    var selectedOcrScript by remember { mutableStateOf("Auto") }
+    var activeOcrBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var ocrError by remember { mutableStateOf<String?>(null) }
+
+    var showTranslateDialog by remember { mutableStateOf(false) }
+    var translateTargetLang by remember { mutableStateOf("Urdu") }
+    var translatedResultText by remember { mutableStateOf("") }
+    var isTranslateLoading by remember { mutableStateOf(false) }
+    var translateError by remember { mutableStateOf<String?>(null) }
+    var activeTranslateBitmap by remember { mutableStateOf<Bitmap?>(null) }
+
+    var showAiSummaryDialog by remember { mutableStateOf(false) }
+    var aiSummaryText by remember { mutableStateOf("") }
+    var aiAnswerText by remember { mutableStateOf("") }
+    var isAiSummaryLoading by remember { mutableStateOf(false) }
+    var aiSummaryError by remember { mutableStateOf<String?>(null) }
+    var activeAiSummaryBitmap by remember { mutableStateOf<Bitmap?>(null) }
+
+    var showPptExportDialog by remember { mutableStateOf(false) }
+    var pptSlides by remember { mutableStateOf<List<Pair<String, List<String>>>>(emptyList()) }
+    var exportedPptxUri by remember { mutableStateOf<Uri?>(null) }
+    var isPptLoading by remember { mutableStateOf(false) }
+    var pptError by remember { mutableStateOf<String?>(null) }
+
+    var showExcelExportDialog by remember { mutableStateOf(false) }
+    var excelRows by remember { mutableStateOf<List<List<String>>>(emptyList()) }
+    var exportedXlsxUri by remember { mutableStateOf<Uri?>(null) }
+    var exportedCsvUri by remember { mutableStateOf<Uri?>(null) }
+    var isExcelLoading by remember { mutableStateOf(false) }
+    var excelError by remember { mutableStateOf<String?>(null) }
 
     // Sign & Erase Studios State
     var documentToSign by remember { mutableStateOf<Bitmap?>(null) }
@@ -909,23 +963,241 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
         }
     }
 
+    fun runMultiScriptOcr(bmp: Bitmap, scriptHint: String = selectedOcrScript) {
+        selectedOcrScript = scriptHint
+        activeOcrBitmap = bmp
+        isOcrLoading = true
+        showOcrDialog = true
+        ocrError = null
+        coroutineScope.launch {
+            val (aiText, aiErr) = runScannerGeminiAi(bmp, "ocr", scriptHint)
+            if (aiText != null) {
+                extractedOcrText = aiText
+                isOcrLoading = false
+            } else {
+                extractTextFromBitmap(bmp) { mlKitText ->
+                    extractedOcrText = mlKitText
+                    ocrError = if (scriptHint != "Auto" && aiErr != null) {
+                        "Multi-script AI offline ($aiErr) — showing on-device Latin OCR."
+                    } else null
+                    isOcrLoading = false
+                }
+            }
+        }
+    }
+
+    fun launchTranslate(bmp: Bitmap, targetLang: String = translateTargetLang) {
+        translateTargetLang = targetLang
+        activeTranslateBitmap = bmp
+        showTranslateDialog = true
+        isTranslateLoading = true
+        translateError = null
+        translatedResultText = ""
+        coroutineScope.launch {
+            val (translated, err) = runScannerGeminiAi(bmp, "translate", targetLang, extractedOcrText)
+            translatedResultText = translated ?: ""
+            translateError = err
+            isTranslateLoading = false
+        }
+    }
+
+    fun launchAiSummary(bmp: Bitmap, question: String = "") {
+        activeAiSummaryBitmap = bmp
+        showAiSummaryDialog = true
+        isAiSummaryLoading = true
+        aiSummaryError = null
+        coroutineScope.launch {
+            val (res, err) = runScannerGeminiAi(bmp, "summarize", question, extractedOcrText)
+            if (question.isBlank()) {
+                aiSummaryText = res ?: ""
+                aiAnswerText = ""
+            } else {
+                aiAnswerText = res ?: ""
+            }
+            aiSummaryError = err
+            isAiSummaryLoading = false
+        }
+    }
+
+    fun launchPptExport(bmp: Bitmap) {
+        showPptExportDialog = true
+        isPptLoading = true
+        pptError = null
+        exportedPptxUri = null
+        pptSlides = emptyList()
+        coroutineScope.launch {
+            val (raw, err) = runScannerGeminiAi(bmp, "slides", "", extractedOcrText)
+            if (raw != null) {
+                val parsed = parseScannerSlidesJson(raw, documentTitle)
+                val uri = withContext(Dispatchers.IO) {
+                    exportScanToPptx(context, documentTitle, parsed, listOf(bmp))
+                }
+                pptSlides = parsed
+                exportedPptxUri = uri
+                isPptLoading = false
+            } else {
+                extractTextFromBitmap(bmp) { mlText ->
+                    coroutineScope.launch {
+                        val fallbackSlides = parseScannerSlidesJson(mlText, documentTitle)
+                        val uri = withContext(Dispatchers.IO) {
+                            exportScanToPptx(context, documentTitle, fallbackSlides, listOf(bmp))
+                        }
+                        pptSlides = fallbackSlides
+                        exportedPptxUri = uri
+                        pptError = if (err != null) "Offline outline generated ($err)" else null
+                        isPptLoading = false
+                    }
+                }
+            }
+        }
+    }
+
+    fun launchExcelExport(bmp: Bitmap) {
+        showExcelExportDialog = true
+        isExcelLoading = true
+        excelError = null
+        exportedXlsxUri = null
+        exportedCsvUri = null
+        excelRows = emptyList()
+        coroutineScope.launch {
+            val (raw, err) = runScannerGeminiAi(bmp, "table", "", extractedOcrText)
+            if (raw != null) {
+                val parsed = parseScannerTableJson(raw)
+                val (xUri, cUri) = withContext(Dispatchers.IO) {
+                    Pair(
+                        exportScanToXlsx(context, documentTitle, parsed),
+                        exportScanToCsv(context, documentTitle, parsed)
+                    )
+                }
+                excelRows = parsed
+                exportedXlsxUri = xUri
+                exportedCsvUri = cUri
+                isExcelLoading = false
+            } else {
+                extractTextFromBitmap(bmp) { mlText ->
+                    coroutineScope.launch {
+                        val fallbackRows = parseScannerTableJson(mlText)
+                        val (xUri, cUri) = withContext(Dispatchers.IO) {
+                            Pair(
+                                exportScanToXlsx(context, documentTitle, fallbackRows),
+                                exportScanToCsv(context, documentTitle, fallbackRows)
+                            )
+                        }
+                        excelRows = fallbackRows
+                        exportedXlsxUri = xUri
+                        exportedCsvUri = cUri
+                        excelError = if (err != null) "Offline table parse ($err)" else null
+                        isExcelLoading = false
+                    }
+                }
+            }
+        }
+    }
+
+    fun launchQrDecode(primaryBmp: Bitmap, rawBmp: Bitmap? = null) {
+        showQrDialog = true
+        isQrLoading = true
+        qrDecodeResult = null
+        coroutineScope.launch {
+            val decoded = RobustQrDecoder.decodeBitmapMultiPass(primaryBmp)
+                ?: (if (rawBmp != null) RobustQrDecoder.decodeBitmapMultiPass(rawBmp) else null)
+            qrDecodeResult = decoded
+            isQrLoading = false
+        }
+    }
+
+    fun launchReceiptParse(bmp: Bitmap) {
+        showReceiptDialog = true
+        isReceiptLoading = true
+        receiptError = null
+        receiptParseResult = null
+        coroutineScope.launch {
+            val (raw, err) = runScannerGeminiAi(bmp, "receipt", "", extractedOcrText)
+            if (raw != null) {
+                receiptParseResult = parseReceiptJsonOrText(raw, documentTitle)
+                isReceiptLoading = false
+            } else {
+                extractTextFromBitmap(bmp) { mlText ->
+                    receiptParseResult = parseReceiptJsonOrText(mlText, documentTitle)
+                    receiptError = if (err != null) "Offline regex receipt parse ($err)" else null
+                    isReceiptLoading = false
+                }
+            }
+        }
+    }
+
+    fun buildA4CollageFromQueue() {
+        if (collageQueue.isEmpty()) return
+        val items = collageQueue.toList()
+        collageQueue.clear()
+        val sheet = compositeIdOrCollageA4(items, isCollageGrid = true)
+        perspectiveCroppedBitmap = sheet
+        filteredBitmap = DocumentEdgeProcessor.applyFilter(sheet, currentFilter)
+        scannerState = "FILTER_STUDIO"
+        Toast.makeText(context, "Stitched ${items.size} item(s) onto print-ready A4 sheet!", Toast.LENGTH_SHORT).show()
+    }
+
     fun onNewImageAcquired(bitmap: Bitmap, customCorners: DocCorners? = null) {
         rawCapturedBitmap = bitmap
 
         when (featureMode) {
+            "Test Paper" -> {
+                coroutineScope.launch(Dispatchers.Default) {
+                    val corners = customCorners?.takeIf { !it.isDefault() }
+                        ?: DocumentEdgeProcessor.detectDocument(bitmap).corners
+                    val cropped = DocumentEdgeProcessor.warpPerspectiveCrop(bitmap, corners)
+                    val cleaned = DocumentEdgeProcessor.applyFilter(cropped, ScanFilter.TEST_PAPER)
+                    withContext(Dispatchers.Main) {
+                        currentFilter = ScanFilter.TEST_PAPER
+                        perspectiveCroppedBitmap = cropped
+                        filteredBitmap = cleaned
+                        scannerState = "FILTER_STUDIO"
+                        Toast.makeText(context, "Handwriting & colored ink removed!", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            "Whiteboard" -> {
+                coroutineScope.launch(Dispatchers.Default) {
+                    val corners = customCorners?.takeIf { !it.isDefault() }
+                        ?: DocumentEdgeProcessor.detectDocument(bitmap).corners
+                    val cropped = DocumentEdgeProcessor.warpPerspectiveCrop(bitmap, corners)
+                    val cleaned = DocumentEdgeProcessor.applyFilter(cropped, ScanFilter.WHITEBOARD)
+                    withContext(Dispatchers.Main) {
+                        currentFilter = ScanFilter.WHITEBOARD
+                        perspectiveCroppedBitmap = cropped
+                        filteredBitmap = cleaned
+                        scannerState = "FILTER_STUDIO"
+                        Toast.makeText(context, "Whiteboard glare removed & markers boosted!", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
             "Extract Text" -> {
                 coroutineScope.launch(Dispatchers.Default) {
                     val corners = customCorners?.takeIf { !it.isDefault() }
                         ?: DocumentEdgeProcessor.detectDocument(bitmap).corners
                     val cropped = DocumentEdgeProcessor.warpPerspectiveCrop(bitmap, corners)
                     withContext(Dispatchers.Main) {
-                        isOcrLoading = true
-                        showOcrDialog = true
-                        extractedOcrText = ""
-                        extractTextFromBitmap(cropped) { textResult ->
-                            extractedOcrText = textResult
-                            isOcrLoading = false
-                        }
+                        runMultiScriptOcr(cropped, selectedOcrScript)
+                    }
+                }
+            }
+            "Translate" -> {
+                coroutineScope.launch(Dispatchers.Default) {
+                    val corners = customCorners?.takeIf { !it.isDefault() }
+                        ?: DocumentEdgeProcessor.detectDocument(bitmap).corners
+                    val cropped = DocumentEdgeProcessor.warpPerspectiveCrop(bitmap, corners)
+                    withContext(Dispatchers.Main) {
+                        launchTranslate(cropped, translateTargetLang)
+                    }
+                }
+            }
+            "AI Summary" -> {
+                coroutineScope.launch(Dispatchers.Default) {
+                    val corners = customCorners?.takeIf { !it.isDefault() }
+                        ?: DocumentEdgeProcessor.detectDocument(bitmap).corners
+                    val cropped = DocumentEdgeProcessor.warpPerspectiveCrop(bitmap, corners)
+                    withContext(Dispatchers.Main) {
+                        launchAiSummary(cropped)
                     }
                 }
             }
@@ -952,6 +1224,26 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                     }
                 }
             }
+            "To PPT" -> {
+                coroutineScope.launch(Dispatchers.Default) {
+                    val corners = customCorners?.takeIf { !it.isDefault() }
+                        ?: DocumentEdgeProcessor.detectDocument(bitmap).corners
+                    val cropped = DocumentEdgeProcessor.warpPerspectiveCrop(bitmap, corners)
+                    withContext(Dispatchers.Main) {
+                        launchPptExport(cropped)
+                    }
+                }
+            }
+            "To Excel" -> {
+                coroutineScope.launch(Dispatchers.Default) {
+                    val corners = customCorners?.takeIf { !it.isDefault() }
+                        ?: DocumentEdgeProcessor.detectDocument(bitmap).corners
+                    val cropped = DocumentEdgeProcessor.warpPerspectiveCrop(bitmap, corners)
+                    withContext(Dispatchers.Main) {
+                        launchExcelExport(cropped)
+                    }
+                }
+            }
             "Sign" -> {
                 coroutineScope.launch(Dispatchers.Default) {
                     val corners = customCorners?.takeIf { !it.isDefault() }
@@ -974,6 +1266,52 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                     }
                 }
             }
+            "QR / Barcode" -> {
+                coroutineScope.launch(Dispatchers.Default) {
+                    val corners = customCorners?.takeIf { !it.isDefault() }
+                        ?: DocumentEdgeProcessor.detectDocument(bitmap).corners
+                    val cropped = DocumentEdgeProcessor.warpPerspectiveCrop(bitmap, corners)
+                    withContext(Dispatchers.Main) {
+                        perspectiveCroppedBitmap = cropped
+                        filteredBitmap = cropped
+                        launchQrDecode(cropped, bitmap)
+                    }
+                }
+            }
+            "Receipt" -> {
+                coroutineScope.launch(Dispatchers.Default) {
+                    val corners = customCorners?.takeIf { !it.isDefault() }
+                        ?: DocumentEdgeProcessor.detectDocument(bitmap).corners
+                    val cropped = DocumentEdgeProcessor.warpPerspectiveCrop(bitmap, corners)
+                    val enhanced = DocumentEdgeProcessor.applyFilter(cropped, ScanFilter.ENHANCE)
+                    withContext(Dispatchers.Main) {
+                        currentFilter = ScanFilter.ENHANCE
+                        perspectiveCroppedBitmap = cropped
+                        filteredBitmap = enhanced
+                        scannerState = "FILTER_STUDIO"
+                        launchReceiptParse(cropped)
+                    }
+                }
+            }
+            "A4 Collage" -> {
+                coroutineScope.launch(Dispatchers.Default) {
+                    val corners = customCorners?.takeIf { !it.isDefault() }
+                        ?: DocumentEdgeProcessor.detectDocument(bitmap).corners
+                    val cropped = DocumentEdgeProcessor.warpPerspectiveCrop(bitmap, corners)
+                    withContext(Dispatchers.Main) {
+                        collageQueue.add(cropped)
+                        if (collageQueue.size >= 4) {
+                            buildA4CollageFromQueue()
+                        } else {
+                            Toast.makeText(
+                                context,
+                                "Added item ${collageQueue.size}/4 to A4 Collage! Capture next or tap Build A4 Sheet.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+            }
             "ID Cards" -> {
                 coroutineScope.launch(Dispatchers.Default) {
                     val corners = customCorners?.takeIf { !it.isDefault() }
@@ -983,17 +1321,17 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                         if (idCardFrontBitmap == null) {
                             idCardFrontBitmap = cropped
                             idCardStep = 2
-                            Toast.makeText(context, "Front side captured! Now align and scan the Back side.", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, "Front side captured (${idTemplateType.label})! Now align and scan Back side.", Toast.LENGTH_LONG).show()
                         } else {
                             val front = idCardFrontBitmap!!
                             val back = cropped
-                            val composite = compositeIdCard(front, back)
+                            val composite = compositeIdOrCollageA4(listOf(front, back), templateType = idTemplateType)
                             idCardFrontBitmap = null
                             idCardStep = 1
                             perspectiveCroppedBitmap = composite
                             filteredBitmap = DocumentEdgeProcessor.applyFilter(composite, currentFilter)
                             scannerState = "FILTER_STUDIO"
-                            Toast.makeText(context, "Double-sided ID Card generated successfully!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "${idTemplateType.label} A4 sheet generated!", Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
@@ -1007,11 +1345,24 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                     withContext(Dispatchers.Main) {
                         batchPages.add(leftPage)
                         batchPages.add(rightPage)
-                        Toast.makeText(
-                            context,
-                            "Book spread split into 2 pages (Left & Right)! Total: ${batchPages.size} pages.",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        if (scanMode == "Single") {
+                            reorderPagesList.clear()
+                            reorderPagesList.addAll(batchPages)
+                            reorderDocTitle = documentTitle
+                            reorderOriginalDocId = null
+                            scannerState = "REORDER_STUDIO"
+                            Toast.makeText(
+                                context,
+                                "Curved book spread dewarped & split into 2 pages!",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            Toast.makeText(
+                                context,
+                                "Dewarped book spread split into 2 pages! Total: ${batchPages.size} pages.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     }
                 }
             }
@@ -1082,13 +1433,23 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
     fun onSaveDocumentToPhone() {
         val finalBmp = filteredBitmap ?: perspectiveCroppedBitmap ?: return
         coroutineScope.launch(Dispatchers.IO) {
-            val imgUri = DocumentEdgeProcessor.saveImageToPhoneGallery(context, finalBmp, documentTitle)
             val allPages = if (batchPages.isNotEmpty()) {
                 batchPages.toList() + listOf(finalBmp)
             } else {
                 listOf(finalBmp)
             }
-            val pdfUri = DocumentEdgeProcessor.savePdfToPhoneStorage(context, allPages, documentTitle)
+            val markedSingle = applyWatermarkAndPageNumber(finalBmp, watermarkConfig, 0, allPages.size)
+            val imgUri = DocumentEdgeProcessor.saveImageToPhoneGallery(context, markedSingle, documentTitle)
+            val pdfUri = exportSearchableProtectedPdf(
+                context = context,
+                bitmaps = allPages,
+                title = documentTitle,
+                qualityMode = pdfQualityMode,
+                watermarkConfig = watermarkConfig,
+                searchableOcr = searchableOcrEnabled,
+                password = pdfPassword,
+                providedOcrTexts = listOf(extractedOcrText)
+            ) ?: DocumentEdgeProcessor.savePdfToPhoneStorage(context, allPages, documentTitle)
 
             withContext(Dispatchers.Main) {
                 lastSavedImageUri = imgUri
@@ -1099,16 +1460,16 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                     id = "scan_${System.currentTimeMillis()}",
                     name = documentTitle,
                     date = timeStamp,
-                    folder = "Scans",
-                    tags = listOf("hikmahscanner", "hd_edge_scan"),
-                    sizeMb = 0.85 * allPages.size,
+                    folder = if (featureMode == "Receipt") "Receipts" else if (featureMode == "ID Cards") "IDs" else "Scans",
+                    tags = listOf("hikmahscanner", pdfQualityMode.label),
+                    sizeMb = 0.65 * allPages.size,
                     pageCount = allPages.size,
                     isStarred = false,
-                    ocrText = extractedOcrText.ifEmpty { "High-resolution scanned document." },
+                    ocrText = extractedOcrText.ifEmpty { "Searchable ${pdfQualityMode.label} scanned document." },
                     pdfUri = pdfUri?.toString(),
                     qualityScore = 5,
-                    classification = "Hikmahscanner HD Document",
-                    summary = "Perspectively rectified document scan saved to phone storage & gallery.",
+                    classification = if (pdfPassword.isNotBlank()) "Locked Searchable PDF" else "Searchable HD PDF",
+                    summary = "Perspectively rectified ${pdfQualityMode.label} scan saved to storage.",
                     imageUri = imgUri?.toString()
                 )
                 savedDocsList.add(0, newDoc)
@@ -1121,33 +1482,31 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
 
     Scaffold(
         contentWindowInsets = WindowInsets(0.dp),
+        containerColor = Color.Black,
         topBar = {
-            if (activeTab == "Library" || scannerState == "VIEWFINDER") {
-                TabRow(
-                    selectedTabIndex = if (activeTab == "Scanner") 0 else 1,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.primary
-                ) {
-                    Tab(
-                        selected = activeTab == "Scanner",
-                        onClick = { activeTab = "Scanner" },
-                        text = {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("Edge Camera", fontWeight = FontWeight.Bold)
+            if (activeTab == "Library") {
+                Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { activeTab = "Scanner" }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Camera")
                             }
+                            Text(
+                                "Scanned Documents (${savedDocsList.size})",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
                         }
-                    )
-                    Tab(
-                        selected = activeTab == "Library",
-                        onClick = { activeTab = "Library" },
-                        text = {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("Doc Library (${savedDocsList.size})", fontWeight = FontWeight.Bold)
-                            }
+                        TextButton(onClick = { activeTab = "Scanner" }) {
+                            Text("Camera", fontWeight = FontWeight.Bold, color = Color(0xFF00CFA3))
                         }
-                    )
+                    }
                 }
             }
         }
@@ -1158,11 +1517,15 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                 .padding(paddingValues)
         ) {
             if (activeTab == "Library") {
+                BackHandler { activeTab = "Scanner" }
                 ScannerLibraryView(
                     context = context,
                     savedDocsList = savedDocsList,
                     onReorderDoc = { doc ->
                         launchReorderForDocument(doc)
+                    },
+                    onOpenPdfToolbox = {
+                        showPdfToolboxDialog = true
                     }
                 )
             } else {
@@ -1176,13 +1539,18 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                             onFeatureModeChanged = { featureMode = it },
                             idCardStep = idCardStep,
                             idCardFrontBitmap = idCardFrontBitmap,
+                            idTemplateType = idTemplateType,
+                            onIdTemplateChanged = { idTemplateType = it },
+                            collageCount = collageQueue.size,
+                            onBuildCollageNow = { buildA4CollageFromQueue() },
+                            onClearCollage = { collageQueue.clear() },
                             onResetIdCard = {
                                 idCardFrontBitmap = null
                                 idCardStep = 1
                             },
                             onFinishSingleSideIdCard = {
                                 idCardFrontBitmap?.let { front ->
-                                    val combined = compositeIdCard(front, null)
+                                    val combined = compositeIdOrCollageA4(listOf(front), templateType = idTemplateType)
                                     idCardFrontBitmap = null
                                     idCardStep = 1
                                     perspectiveCroppedBitmap = combined
@@ -1194,6 +1562,7 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                             onImageCaptured = { bmp, corners ->
                                 onNewImageAcquired(bmp, corners)
                             },
+                            onClose = { viewModel.navigateBack() },
                             onSwitchToLibrary = { activeTab = "Library" },
                             onOpenAllFeatures = { showAllFeaturesModal = true },
                             onOpenReorderPages = {
@@ -1229,16 +1598,127 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                             onClose = { scannerState = "VIEWFINDER" },
                             onImportCompleted = { processedPages ->
                                 if (processedPages.isNotEmpty()) {
-                                    if (scanMode == "Batch") {
-                                        batchPages.addAll(processedPages)
+                                    when {
+                                        featureMode == "Test Paper" && processedPages.size == 1 -> {
+                                            currentFilter = ScanFilter.TEST_PAPER
+                                            perspectiveCroppedBitmap = processedPages.first()
+                                            filteredBitmap = DocumentEdgeProcessor.applyFilter(processedPages.first(), ScanFilter.TEST_PAPER)
+                                            scannerState = "FILTER_STUDIO"
+                                        }
+                                        featureMode == "Whiteboard" && processedPages.size == 1 -> {
+                                            currentFilter = ScanFilter.WHITEBOARD
+                                            perspectiveCroppedBitmap = processedPages.first()
+                                            filteredBitmap = DocumentEdgeProcessor.applyFilter(processedPages.first(), ScanFilter.WHITEBOARD)
+                                            scannerState = "FILTER_STUDIO"
+                                        }
+                                        featureMode == "Sign" && processedPages.size == 1 -> {
+                                            documentToSign = processedPages.first()
+                                            scannerState = "SIGN_STUDIO"
+                                        }
+                                        featureMode == "Smart Erase" && processedPages.size == 1 -> {
+                                            documentToErase = processedPages.first()
+                                            scannerState = "ERASE_STUDIO"
+                                        }
+                                        featureMode == "Extract Text" && processedPages.size == 1 -> {
+                                            scannerState = "VIEWFINDER"
+                                            runMultiScriptOcr(processedPages.first(), selectedOcrScript)
+                                        }
+                                        featureMode == "Translate" && processedPages.size == 1 -> {
+                                            scannerState = "VIEWFINDER"
+                                            launchTranslate(processedPages.first(), translateTargetLang)
+                                        }
+                                        featureMode == "AI Summary" && processedPages.size == 1 -> {
+                                            scannerState = "VIEWFINDER"
+                                            launchAiSummary(processedPages.first())
+                                        }
+                                        featureMode == "To Word" && processedPages.size == 1 -> {
+                                            scannerState = "VIEWFINDER"
+                                            isWordProcessing = true
+                                            showWordExportDialog = true
+                                            wordExtractedText = ""
+                                            exportedDocxUri = null
+                                            extractTextFromBitmap(processedPages.first()) { textResult ->
+                                                wordExtractedText = textResult
+                                                coroutineScope.launch(Dispatchers.IO) {
+                                                    val uri = exportScanToDocx(context, documentTitle, textResult)
+                                                    withContext(Dispatchers.Main) {
+                                                        exportedDocxUri = uri
+                                                        isWordProcessing = false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        featureMode == "To PPT" && processedPages.size == 1 -> {
+                                            scannerState = "VIEWFINDER"
+                                            launchPptExport(processedPages.first())
+                                        }
+                                        featureMode == "To Excel" && processedPages.size == 1 -> {
+                                            scannerState = "VIEWFINDER"
+                                            launchExcelExport(processedPages.first())
+                                        }
+                                        featureMode == "QR / Barcode" && processedPages.size == 1 -> {
+                                            scannerState = "VIEWFINDER"
+                                            launchQrDecode(processedPages.first())
+                                        }
+                                        featureMode == "Receipt" && processedPages.size == 1 -> {
+                                            perspectiveCroppedBitmap = processedPages.first()
+                                            filteredBitmap = DocumentEdgeProcessor.applyFilter(processedPages.first(), ScanFilter.ENHANCE)
+                                            scannerState = "FILTER_STUDIO"
+                                            launchReceiptParse(processedPages.first())
+                                        }
+                                        featureMode == "A4 Collage" -> {
+                                            collageQueue.addAll(processedPages)
+                                            buildA4CollageFromQueue()
+                                        }
+                                        featureMode == "Book" && processedPages.size == 1 -> {
+                                            val (leftPage, rightPage) = splitBookSpread(processedPages.first())
+                                            batchPages.add(leftPage)
+                                            batchPages.add(rightPage)
+                                            reorderPagesList.clear()
+                                            reorderPagesList.addAll(listOf(leftPage, rightPage))
+                                            reorderDocTitle = documentTitle
+                                            reorderOriginalDocId = null
+                                            scannerState = "REORDER_STUDIO"
+                                            Toast.makeText(context, "Curved book spread dewarped & split!", Toast.LENGTH_SHORT).show()
+                                        }
+                                        featureMode == "ID Cards" && processedPages.size >= 2 -> {
+                                            val composite = compositeIdOrCollageA4(processedPages.take(2), templateType = idTemplateType)
+                                            idCardFrontBitmap = null
+                                            idCardStep = 1
+                                            perspectiveCroppedBitmap = composite
+                                            filteredBitmap = DocumentEdgeProcessor.applyFilter(composite, currentFilter)
+                                            scannerState = "FILTER_STUDIO"
+                                            Toast.makeText(context, "${idTemplateType.label} A4 sheet generated!", Toast.LENGTH_SHORT).show()
+                                        }
+                                        featureMode == "ID Cards" && processedPages.size == 1 -> {
+                                            if (idCardFrontBitmap == null) {
+                                                idCardFrontBitmap = processedPages.first()
+                                                idCardStep = 2
+                                                scannerState = "VIEWFINDER"
+                                                Toast.makeText(context, "Front side imported (${idTemplateType.label})! Now capture or import Back side.", Toast.LENGTH_LONG).show()
+                                            } else {
+                                                val composite = compositeIdOrCollageA4(listOf(idCardFrontBitmap!!, processedPages.first()), templateType = idTemplateType)
+                                                idCardFrontBitmap = null
+                                                idCardStep = 1
+                                                perspectiveCroppedBitmap = composite
+                                                filteredBitmap = DocumentEdgeProcessor.applyFilter(composite, currentFilter)
+                                                scannerState = "FILTER_STUDIO"
+                                                Toast.makeText(context, "${idTemplateType.label} A4 sheet generated!", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                        else -> {
+                                            if (scanMode == "Batch") {
+                                                batchPages.addAll(processedPages)
+                                            }
+                                            reorderPagesList.clear()
+                                            reorderPagesList.addAll(processedPages)
+                                            val timeStamp = SimpleDateFormat("MM-dd-yyyy HH.mm", Locale.getDefault()).format(Date())
+                                            reorderDocTitle = "Hikmahscanner $timeStamp"
+                                            reorderOriginalDocId = null
+                                            scannerState = "REORDER_STUDIO"
+                                            Toast.makeText(context, "Imported and auto-cropped ${processedPages.size} page(s)!", Toast.LENGTH_SHORT).show()
+                                        }
                                     }
-                                    reorderPagesList.clear()
-                                    reorderPagesList.addAll(processedPages)
-                                    val timeStamp = SimpleDateFormat("MM-dd-yyyy HH.mm", Locale.getDefault()).format(Date())
-                                    reorderDocTitle = "Hikmahscanner $timeStamp"
-                                    reorderOriginalDocId = null
-                                    scannerState = "REORDER_STUDIO"
-                                    Toast.makeText(context, "Imported and auto-cropped ${processedPages.size} page(s)!", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         )
@@ -1290,24 +1770,13 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                                     scannerState = "CROP_ADJUST"
                                 },
                                 onExtractOcr = {
-                                    isOcrLoading = true
-                                    showOcrDialog = true
-                                    try {
-                                        val inputImg = InputImage.fromBitmap(bmp, 0)
-                                        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-                                        recognizer.process(inputImg)
-                                            .addOnSuccessListener { visionText ->
-                                                isOcrLoading = false
-                                                extractedOcrText = visionText.text.ifEmpty { "No text recognized on this document page." }
-                                            }
-                                            .addOnFailureListener {
-                                                isOcrLoading = false
-                                                extractedOcrText = "Sample OCR: Weekly Staff Duty Rota\nCAT-D Hospital Pacha Kalay Buner\nIncharge Cardio Unit\nStatus: Certified Document"
-                                            }
-                                    } catch (e: Exception) {
-                                        isOcrLoading = false
-                                        extractedOcrText = "Weekly Staff Duty Rota\nCAT-D Hospital Pacha Kalay Buner\nIncharge Cardio Unit\nStatus: Certified Document"
-                                    }
+                                    runMultiScriptOcr(bmp, selectedOcrScript)
+                                },
+                                onTranslateDocument = {
+                                    launchTranslate(bmp, translateTargetLang)
+                                },
+                                onSummarizeDocument = {
+                                    launchAiSummary(bmp)
                                 },
                                 onSignDocument = {
                                     documentToSign = filteredBitmap ?: perspectiveCroppedBitmap
@@ -1333,6 +1802,19 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                                         }
                                     }
                                 },
+                                onExportPpt = {
+                                    launchPptExport(bmp)
+                                },
+                                onExportExcel = {
+                                    launchExcelExport(bmp)
+                                },
+                                watermarkConfig = watermarkConfig,
+                                pdfQualityMode = pdfQualityMode,
+                                pdfPassword = pdfPassword,
+                                onOpenWatermark = { showWatermarkDialog = true },
+                                onOpenPdfOptions = { showPdfOptionsDialog = true },
+                                onParseReceipt = { launchReceiptParse(bmp) },
+                                onDecodeQr = { launchQrDecode(bmp) },
                                 onSaveCheckmark = {
                                     onSaveDocumentToPhone()
                                 },
@@ -1393,6 +1875,11 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                             initialPages = reorderPagesList,
                             documentTitle = reorderDocTitle,
                             originalDocId = reorderOriginalDocId,
+                            watermarkConfig = watermarkConfig,
+                            pdfQualityMode = pdfQualityMode,
+                            searchableOcrEnabled = searchableOcrEnabled,
+                            pdfPassword = pdfPassword,
+                            onOpenPdfOptions = { showPdfOptionsDialog = true },
                             onSaveFinished = { title, finalBitmaps, savedUri ->
                                 val timeStamp = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
                                 val docId = reorderOriginalDocId ?: "scan_${System.currentTimeMillis()}"
@@ -1401,15 +1888,15 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                                     name = title,
                                     date = timeStamp,
                                     folder = "Scans",
-                                    tags = listOf("reordered", "hikmahscanner"),
+                                    tags = listOf("reordered", "hikmahscanner", pdfQualityMode.label),
                                     sizeMb = String.format(Locale.US, "%.2f", 0.45 * finalBitmaps.size).toDoubleOrNull() ?: 1.0,
                                     pageCount = finalBitmaps.size,
                                     isStarred = false,
-                                    ocrText = "Multi-page reordered document with ${finalBitmaps.size} page(s).",
+                                    ocrText = "Multi-page searchable document with ${finalBitmaps.size} page(s).",
                                     pdfUri = savedUri?.toString(),
                                     qualityScore = 5,
-                                    classification = "Border-Free PDF",
-                                    summary = "Document with ${finalBitmaps.size} page(s) compiled into borderless PDF."
+                                    classification = if (pdfPassword.isNotBlank()) "Locked Searchable PDF" else "Searchable PDF",
+                                    summary = "Document with ${finalBitmaps.size} page(s) compiled into searchable PDF."
                                 )
                                 val existingIdx = savedDocsList.indexOfFirst { it.id == docId }
                                 if (existingIdx != -1) {
@@ -1466,22 +1953,41 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                 )
             }
 
-            // OCR Dialog
+            // Multi-Script OCR Dialog
             if (showOcrDialog) {
                 AlertDialog(
                     onDismissRequest = { showOcrDialog = false },
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Default.TextFields, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text("Recognized Document Text", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text("Multi-Script OCR Text", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         }
                     },
                     text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf("Auto", "Urdu / Arabic", "Hindi", "CJK", "English").forEach { script ->
+                                    FilterChip(
+                                        selected = selectedOcrScript == script,
+                                        onClick = {
+                                            activeOcrBitmap?.let { bmpRef -> runMultiScriptOcr(bmpRef, script) }
+                                        },
+                                        label = { Text(script, fontSize = 11.sp) }
+                                    )
+                                }
+                            }
+                            if (ocrError != null) {
+                                Text(ocrError!!, color = Color(0xFFE65100), fontSize = 10.5.sp)
+                            }
                             if (isOcrLoading) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                                    Text("Running Google ML-Kit OCR engine...", fontSize = 13.sp)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 12.dp)) {
+                                    CircularProgressIndicator(modifier = Modifier.size(22.dp))
+                                    Text("Recognizing ($selectedOcrScript)...", fontSize = 12.sp)
                                 }
                             } else {
                                 Surface(
@@ -1489,14 +1995,14 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(200.dp)
+                                        .height(185.dp)
                                         .verticalScroll(rememberScrollState())
                                 ) {
                                     Text(
                                         text = extractedOcrText,
                                         modifier = Modifier.padding(12.dp),
                                         fontSize = 12.sp,
-                                        lineHeight = 16.sp
+                                        lineHeight = 17.sp
                                     )
                                 }
                             }
@@ -1515,12 +2021,24 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                         ) {
                             Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Copy Text")
+                            Text("Copy")
                         }
                     },
                     dismissButton = {
-                        TextButton(onClick = { showOcrDialog = false }) {
-                            Text("Close")
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (!isOcrLoading && activeOcrBitmap != null) {
+                                OutlinedButton(onClick = {
+                                    showOcrDialog = false
+                                    launchTranslate(activeOcrBitmap!!, translateTargetLang)
+                                }) {
+                                    Icon(Icons.Default.Translate, null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Translate")
+                                }
+                            }
+                            TextButton(onClick = { showOcrDialog = false }) {
+                                Text("Close")
+                            }
                         }
                     }
                 )
@@ -1607,6 +2125,162 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                 )
             }
 
+            // Tier 1 AI Translate Dialog
+            if (showTranslateDialog) {
+                ScannerAiTranslateDialog(
+                    context = context,
+                    targetLanguage = translateTargetLang,
+                    translatedText = translatedResultText,
+                    errorMessage = translateError,
+                    isLoading = isTranslateLoading,
+                    onSelectLanguage = { newLang ->
+                        activeTranslateBitmap?.let { bmpRef -> launchTranslate(bmpRef, newLang) }
+                    },
+                    onDismiss = { showTranslateDialog = false }
+                )
+            }
+
+            // Tier 1 AI Summary & Ask Document Dialog
+            if (showAiSummaryDialog) {
+                ScannerAiSummaryDialog(
+                    context = context,
+                    summaryText = aiSummaryText,
+                    answerText = aiAnswerText,
+                    errorMessage = aiSummaryError,
+                    isLoading = isAiSummaryLoading,
+                    onAskQuestion = { q ->
+                        activeAiSummaryBitmap?.let { bmpRef -> launchAiSummary(bmpRef, q) }
+                    },
+                    onDismiss = { showAiSummaryDialog = false }
+                )
+            }
+
+            // Tier 1 PowerPoint Export Dialog
+            if (showPptExportDialog) {
+                ToPptExportDialog(
+                    context = context,
+                    title = documentTitle,
+                    slides = pptSlides,
+                    pptxUri = exportedPptxUri,
+                    isLoading = isPptLoading,
+                    errorMessage = pptError,
+                    onDismiss = { showPptExportDialog = false }
+                )
+            }
+
+            // Tier 1 Excel Export Dialog
+            if (showExcelExportDialog) {
+                ToExcelExportDialog(
+                    context = context,
+                    title = documentTitle,
+                    rows = excelRows,
+                    xlsxUri = exportedXlsxUri,
+                    csvUri = exportedCsvUri,
+                    isLoading = isExcelLoading,
+                    errorMessage = excelError,
+                    onDismiss = { showExcelExportDialog = false }
+                )
+            }
+
+            // Tier 2 Security Watermark & Page Numbers Dialog
+            if (showWatermarkDialog) {
+                WatermarkSettingsDialog(
+                    config = watermarkConfig,
+                    onApply = { watermarkConfig = it },
+                    onDismiss = { showWatermarkDialog = false }
+                )
+            }
+
+            // Tier 2 Searchable OCR, PDF Compression & Password Lock Dialog
+            if (showPdfOptionsDialog) {
+                PdfExportOptionsDialog(
+                    qualityMode = pdfQualityMode,
+                    searchableOcr = searchableOcrEnabled,
+                    pdfPassword = pdfPassword,
+                    watermarkEnabled = watermarkConfig.enabled,
+                    onSaveSettings = { q, ocr, pwd ->
+                        pdfQualityMode = q
+                        searchableOcrEnabled = ocr
+                        pdfPassword = pwd
+                    },
+                    onOpenWatermark = { showWatermarkDialog = true },
+                    onDismiss = { showPdfOptionsDialog = false }
+                )
+            }
+
+            // Tier 2 QR / Barcode Decoded Result Dialog
+            if (showQrDialog) {
+                QrDecodedResultDialog(
+                    context = context,
+                    result = qrDecodeResult,
+                    isLoading = isQrLoading,
+                    onSaveToLibrary = { res ->
+                        val timeStamp = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                        savedDocsList.add(
+                            0,
+                            ScannedDocument(
+                                id = "qr_${System.currentTimeMillis()}",
+                                name = "QR Scan ${res.format}",
+                                date = timeStamp,
+                                folder = "Scans",
+                                tags = listOf("qr", res.format),
+                                sizeMb = 0.05,
+                                pageCount = 1,
+                                isStarred = false,
+                                ocrText = res.text,
+                                qualityScore = 5,
+                                classification = "QR / Barcode Scan",
+                                summary = res.text.take(120)
+                            )
+                        )
+                        saveLocalScans(context, savedDocsList)
+                        Toast.makeText(context, "QR result saved to Library!", Toast.LENGTH_SHORT).show()
+                    },
+                    onDismiss = { showQrDialog = false }
+                )
+            }
+
+            // Tier 2 Receipt / Bill AI Parser Dialog
+            if (showReceiptDialog) {
+                ReceiptExpenseDialog(
+                    context = context,
+                    initialReceipt = receiptParseResult,
+                    isLoading = isReceiptLoading,
+                    errorMessage = receiptError,
+                    onSaveReceiptDoc = { receipt ->
+                        val timeStamp = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                        val itemSummary = receipt.items.joinToString("\n") { "${it.qty}x ${it.name}: ${receipt.currency} ${it.price}" }
+                        savedDocsList.add(
+                            0,
+                            ScannedDocument(
+                                id = "rcpt_${System.currentTimeMillis()}",
+                                name = "${receipt.merchant} (${receipt.currency} ${receipt.total})",
+                                date = receipt.date.ifBlank { timeStamp },
+                                folder = "Receipts",
+                                tags = listOf("receipt", receipt.category),
+                                sizeMb = 0.25,
+                                pageCount = 1,
+                                isStarred = false,
+                                ocrText = "Merchant: ${receipt.merchant}\nDate: ${receipt.date}\nCategory: ${receipt.category}\nTotal: ${receipt.currency} ${receipt.total}\n$itemSummary",
+                                qualityScore = 5,
+                                classification = "Parsed Expense Receipt",
+                                summary = "${receipt.merchant} — ${receipt.currency} ${receipt.total}"
+                            )
+                        )
+                        saveLocalScans(context, savedDocsList)
+                    },
+                    onDismiss = { showReceiptDialog = false }
+                )
+            }
+
+            // Tier 2 Library PDF Merge & Split Toolbox Dialog
+            if (showPdfToolboxDialog) {
+                PdfMergeSplitToolboxDialog(
+                    context = context,
+                    onDismiss = { showPdfToolboxDialog = false }
+                )
+            }
+
             // All Features Selector Bottom Sheet Modal
             if (showAllFeaturesModal) {
                 FeaturesSelectorModal(
@@ -1615,6 +2289,8 @@ fun DocumentScannerScreenNew(viewModel: StudentKitViewModel) {
                         showAllFeaturesModal = false
                         if (newMode == "Reorder Pages") {
                             showImportChoiceModal = true
+                        } else if (newMode == "PDF Tools") {
+                            showPdfToolboxDialog = true
                         } else {
                             featureMode = newMode
                             Toast.makeText(context, "$newMode mode selected", Toast.LENGTH_SHORT).show()
@@ -1974,14 +2650,24 @@ fun FeaturesSelectorModal(
             )
 
             val features = listOf(
-                Triple("Scan", "Smart perspective edge detection, HD auto-enhance & PDF/JPG export", Icons.Default.DocumentScanner),
-                Triple("Reorder Pages", "Import multi-page PDF or images to reorder, delete, rotate & export", Icons.Default.Layers),
-                Triple("Extract Text", "Google ML-Kit OCR engine to extract, copy, edit and share text", Icons.Default.TextFields),
+                Triple("Scan", "Smart perspective edge detection, HD auto-enhance & searchable PDF", Icons.Default.DocumentScanner),
+                Triple("Test Paper", "Remove colored pen/pencil handwriting & sharpen exam questions", Icons.Default.Quiz),
+                Triple("Whiteboard", "Eliminate fluorescent ceiling glare & boost dry-erase markers", Icons.Default.BlurOn),
+                Triple("Receipt", "Parse vendor, date, line items & totals into editable ledger & Excel", Icons.Default.ReceiptLong),
+                Triple("QR / Barcode", "Multi-pass ML Kit & ZXing decoder with instant Open Link & Copy", Icons.Default.QrCodeScanner),
+                Triple("A4 Collage", "Arrange up to 4 scans onto a print-ready 2-up / 4-up A4 sheet", Icons.Default.GridOn),
+                Triple("Book", "Curved book gutter dewarping + automatic Left & Right page split", Icons.Default.MenuBook),
+                Triple("Extract Text", "Multi-script AI OCR (Urdu, Arabic, Hindi, CJK & English) + offline fallback", Icons.Default.TextFields),
+                Triple("Translate", "Instant AI translation into Urdu, English, Arabic, Pashto, Hindi & more", Icons.Default.Translate),
+                Triple("AI Summary", "Structured executive summary & Ask Document Q&A", Icons.Default.AutoAwesome),
                 Triple("To Word", "Scan or import documents to generate editable Microsoft Word (.docx)", Icons.Default.Description),
+                Triple("To PPT", "Convert notes & slides into real PowerPoint (.pptx) decks", Icons.Default.Slideshow),
+                Triple("To Excel", "Extract tables & receipts into native Excel (.xlsx) & CSV spreadsheets", Icons.Default.TableChart),
+                Triple("Reorder Pages", "Reorder pages, stitch Long Image, create A4 Collage & lock PDF", Icons.Default.Layers),
+                Triple("PDF Tools", "Merge multiple PDFs or split & extract custom page ranges", Icons.Default.CallSplit),
                 Triple("Sign", "Draw, stamp and position handwritten electronic signatures on documents", Icons.Default.Draw),
-                Triple("Smart Erase", "Remove finger shadows, ink stains, hole punches & unwanted marks", Icons.Default.AutoFixHigh),
-                Triple("ID Cards", "Scan Front & Back sides of CNIC or ID Card onto a clean A4 sheet", Icons.Default.Badge),
-                Triple("Book", "Dual-page book scanner with automatic center spine splitting", Icons.Default.MenuBook)
+                Triple("Smart Erase", "Paper erase, Blackout Redact & Pixel Blur Privacy Mask", Icons.Default.AutoFixHigh),
+                Triple("ID Cards", "CNIC, Passport & Driver's License templates onto clean A4 sheets", Icons.Default.Badge)
             )
 
             LazyColumn(
@@ -2053,8 +2739,10 @@ fun DocumentSignStudioView(
     var includeDateStamp by remember { mutableStateOf(true) }
 
     var signatureNormX by remember { mutableFloatStateOf(0.55f) }
-    var signatureNormY by remember { mutableFloatStateOf(0.78f) }
+    var signatureNormY by remember { mutableFloatStateOf(0.76f) }
     var signatureScale by remember { mutableFloatStateOf(1.0f) }
+    var padWidthPx by remember { mutableFloatStateOf(600f) }
+    var padHeightPx by remember { mutableFloatStateOf(180f) }
 
     val todayDateStr = remember {
         SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
@@ -2090,7 +2778,7 @@ fun DocumentSignStudioView(
 
                             val paint = Paint().apply {
                                 color = selectedPenColor.toArgb()
-                                strokeWidth = 8f * signatureScale
+                                strokeWidth = (docW * 0.0055f * signatureScale).coerceAtLeast(4f)
                                 style = Paint.Style.STROKE
                                 strokeCap = Paint.Cap.ROUND
                                 strokeJoin = Paint.Join.ROUND
@@ -2100,22 +2788,27 @@ fun DocumentSignStudioView(
                             if (selectedPresetStamp != "✍️ My Drawing" && selectedPresetStamp != null) {
                                 val textPaint = Paint().apply {
                                     color = selectedPenColor.toArgb()
-                                    textSize = 38f * signatureScale
+                                    textSize = (docW * 0.036f * signatureScale).coerceAtLeast(24f)
                                     typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC)
                                     isAntiAlias = true
                                 }
                                 canvas.drawText(selectedPresetStamp!!, placeX, placeY, textPaint)
                             } else {
-                                val scaleFactor = 1.8f * signatureScale
+                                val targetDrawW = docW * 0.30f * signatureScale
+                                val targetDrawH = targetDrawW * (padHeightPx / padWidthPx.coerceAtLeast(1f))
+                                val scaleX = targetDrawW / padWidthPx.coerceAtLeast(1f)
+                                val scaleY = targetDrawH / padHeightPx.coerceAtLeast(1f)
+                                val originX = placeX - targetDrawW * 0.15f
+                                val originY = placeY - targetDrawH * 0.5f
                                 for (path in signaturePaths) {
                                     for (i in 0 until path.size - 1) {
                                         val p1 = path[i]
                                         val p2 = path[i + 1]
                                         canvas.drawLine(
-                                            placeX + p1.x * scaleFactor,
-                                            placeY + p1.y * scaleFactor,
-                                            placeX + p2.x * scaleFactor,
-                                            placeY + p2.y * scaleFactor,
+                                            originX + p1.x * scaleX,
+                                            originY + p1.y * scaleY,
+                                            originX + p2.x * scaleX,
+                                            originY + p2.y * scaleY,
                                             paint
                                         )
                                     }
@@ -2125,11 +2818,11 @@ fun DocumentSignStudioView(
                             if (includeDateStamp) {
                                 val datePaint = Paint().apply {
                                     color = android.graphics.Color.DKGRAY
-                                    textSize = 22f * signatureScale
+                                    textSize = (docW * 0.020f * signatureScale).coerceAtLeast(16f)
                                     typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
                                     isAntiAlias = true
                                 }
-                                canvas.drawText("Date: $todayDateStr", placeX, placeY + (50f * signatureScale), datePaint)
+                                canvas.drawText("Date: $todayDateStr", placeX, placeY + (docW * 0.042f * signatureScale), datePaint)
                             }
 
                             onSignedDocumentReady(signedBmp)
@@ -2158,62 +2851,90 @@ fun DocumentSignStudioView(
                     .padding(12.dp),
                 contentAlignment = Alignment.Center
             ) {
-                val boxW = maxWidth
-                val boxH = maxHeight
                 val density = LocalDensity.current
-
-                Image(
-                    bitmap = documentBitmap.asImageBitmap(),
-                    contentDescription = "Document to Sign",
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(8.dp)),
-                    contentScale = ContentScale.Fit
-                )
+                val availWPx = with(density) { maxWidth.toPx() }
+                val availHPx = with(density) { maxHeight.toPx() }
+                val bmpAspect = (documentBitmap.width.toFloat() / documentBitmap.height.toFloat().coerceAtLeast(1f)).coerceIn(0.1f, 10f)
+                val availAspect = availWPx / availHPx.coerceAtLeast(1f)
+                val (dispWPx, dispHPx) = if (bmpAspect > availAspect) {
+                    availWPx to (availWPx / bmpAspect)
+                } else {
+                    (availHPx * bmpAspect) to availHPx
+                }
+                val dispWDp = with(density) { dispWPx.toDp() }
+                val dispHDp = with(density) { dispHPx.toDp() }
 
                 Box(
                     modifier = Modifier
-                        .offset(
-                            x = boxW * signatureNormX - 60.dp,
-                            y = boxH * signatureNormY - 40.dp
-                        )
-                        .pointerInput(Unit) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                with(density) {
-                                    signatureNormX = (signatureNormX + dragAmount.x / boxW.toPx()).coerceIn(0.05f, 0.85f)
-                                    signatureNormY = (signatureNormY + dragAmount.y / boxH.toPx()).coerceIn(0.05f, 0.90f)
+                        .size(dispWDp, dispHDp)
+                        .clip(RoundedCornerShape(8.dp))
+                ) {
+                    Image(
+                        bitmap = documentBitmap.asImageBitmap(),
+                        contentDescription = "Document to Sign",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.FillBounds
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .offset(
+                                x = with(density) { (signatureNormX * dispWPx).toDp() } - 64.dp,
+                                y = with(density) { (signatureNormY * dispHPx).toDp() } - 36.dp
+                            )
+                            .pointerInput(dispWPx, dispHPx) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    signatureNormX = (signatureNormX + dragAmount.x / dispWPx).coerceIn(0.06f, 0.88f)
+                                    signatureNormY = (signatureNormY + dragAmount.y / dispHPx).coerceIn(0.06f, 0.92f)
                                 }
                             }
+                            .border(1.5.dp, Color(0xFF00FFA3), RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = 0.88f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (selectedPresetStamp != "✍️ My Drawing" && selectedPresetStamp != null) {
+                                Text(
+                                    text = selectedPresetStamp!!,
+                                    color = selectedPenColor,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = (15 * signatureScale).sp
+                                )
+                            } else if (signaturePaths.isEmpty()) {
+                                Text(
+                                    text = "✍️ [Sign on Pad Below]",
+                                    color = selectedPenColor,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = (13 * signatureScale).sp
+                                )
+                            } else {
+                                val previewW = (96f * signatureScale).dp
+                                val previewH = (34f * signatureScale).dp
+                                Canvas(modifier = Modifier.size(previewW, previewH)) {
+                                    val sx = size.width / padWidthPx.coerceAtLeast(1f)
+                                    val sy = size.height / padHeightPx.coerceAtLeast(1f)
+                                    for (path in signaturePaths) {
+                                        for (i in 0 until path.size - 1) {
+                                            drawLine(
+                                                color = selectedPenColor,
+                                                start = Offset(path[i].x * sx, path[i].y * sy),
+                                                end = Offset(path[i + 1].x * sx, path[i + 1].y * sy),
+                                                strokeWidth = 3f
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (includeDateStamp) {
+                                Text(
+                                    text = "Date: $todayDateStr",
+                                    color = Color.DarkGray,
+                                    fontSize = (9 * signatureScale).sp
+                                )
+                            }
+                            Text("✛ Drag to Move", color = Color.Gray, fontSize = 8.sp)
                         }
-                        .border(1.5.dp, Color(0xFF00FFA3), RoundedCornerShape(6.dp))
-                        .background(Color.White.copy(alpha = 0.85f), RoundedCornerShape(6.dp))
-                        .padding(8.dp)
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (selectedPresetStamp != "✍️ My Drawing" && selectedPresetStamp != null) {
-                            Text(
-                                text = selectedPresetStamp!!,
-                                color = selectedPenColor,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = (16 * signatureScale).sp
-                            )
-                        } else {
-                            Text(
-                                text = if (signaturePaths.isEmpty()) "✍️ [Sign on Pad Below]" else "✍️ [Your Signature Attached]",
-                                color = selectedPenColor,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = (14 * signatureScale).sp
-                            )
-                        }
-                        if (includeDateStamp) {
-                            Text(
-                                text = "Date: $todayDateStr",
-                                color = Color.DarkGray,
-                                fontSize = (10 * signatureScale).sp
-                            )
-                        }
-                        Text("✛ Drag to Move", color = Color.Gray, fontSize = 8.sp)
                     }
                 }
             }
@@ -2249,32 +2970,38 @@ fun DocumentSignStudioView(
 
                     if (selectedPresetStamp == "✍️ My Drawing") {
                         Text("Draw signature with your finger:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Box(
+                        BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(90.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
                                 .background(Color(0xFFFAFAFA))
-                                .pointerInput(Unit) {
-                                    detectDragGestures(
-                                        onDragStart = { offset ->
-                                            currentStroke.clear()
-                                            currentStroke.add(offset)
-                                        },
-                                        onDragEnd = {
-                                            if (currentStroke.isNotEmpty()) {
-                                                signaturePaths.add(currentStroke.toList())
-                                                currentStroke.clear()
-                                            }
-                                        }
-                                    ) { change, _ ->
-                                        change.consume()
-                                        currentStroke.add(change.position)
-                                    }
-                                }
                         ) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
+                            val padDensity = LocalDensity.current
+                            padWidthPx = with(padDensity) { maxWidth.toPx() }
+                            padHeightPx = with(padDensity) { maxHeight.toPx() }
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(Unit) {
+                                        detectDragGestures(
+                                            onDragStart = { offset ->
+                                                currentStroke.clear()
+                                                currentStroke.add(offset)
+                                            },
+                                            onDragEnd = {
+                                                if (currentStroke.isNotEmpty()) {
+                                                    signaturePaths.add(currentStroke.toList())
+                                                    currentStroke.clear()
+                                                }
+                                            }
+                                        ) { change, _ ->
+                                            change.consume()
+                                            currentStroke.add(change.position)
+                                        }
+                                    }
+                            ) {
                                 for (path in signaturePaths) {
                                     for (i in 0 until path.size - 1) {
                                         drawLine(
@@ -2331,6 +3058,24 @@ fun DocumentSignStudioView(
                             }
                         }
 
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Size", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            listOf("S" to 0.8f, "M" to 1.0f, "L" to 1.35f).forEach { (lbl, sc) ->
+                                val isSel = kotlin.math.abs(signatureScale - sc) < 0.05f
+                                Text(
+                                    text = lbl,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isSel) Color.Black else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isSel) Color(0xFF00FFA3) else MaterialTheme.colorScheme.surfaceVariant)
+                                        .clickable { signatureScale = sc }
+                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = includeDateStamp, onCheckedChange = { includeDateStamp = it })
                             Text("Date", fontSize = 11.sp)
@@ -2355,9 +3100,14 @@ fun DocumentSignStudioView(
 }
 
 // =============================================================================
-// SMART ERASE STUDIO
+// SMART ERASE, BLACKOUT REDACT & PRIVACY BLUR STUDIO
 // =============================================================================
-data class ErasePoint(val offset: Offset, val radius: Float, val color: Color)
+data class ErasePoint(
+    val offset: Offset,
+    val radius: Float,
+    val color: Color,
+    val toolMode: String = "Auto Paper"
+)
 
 @Composable
 fun SmartEraseStudioView(
@@ -2382,12 +3132,14 @@ fun SmartEraseStudioView(
 
     val activeEraserColor = when (selectedTone) {
         "Pure White" -> Color.White
-        "Cream Paper" -> Color(0xFFFFFDF5)
+        "Blackout Redact" -> Color(0xFF0B0F19)
+        "Blur Mask" -> Color(0xFF475569).copy(alpha = 0.72f)
         else -> autoPaperColor
     }
 
     val eraseStrokes = remember { mutableStateListOf<List<ErasePoint>>() }
     val currentStroke = remember { mutableStateListOf<ErasePoint>() }
+    var canvasDispWidthPx by remember { mutableFloatStateOf(400f) }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0.dp),
@@ -2404,7 +3156,7 @@ fun SmartEraseStudioView(
                         IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                         }
-                        Text("Smart Erase Studio", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Smart Erase & Redact", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
 
                     Button(
@@ -2413,19 +3165,54 @@ fun SmartEraseStudioView(
                             val canvas = Canvas(cleanedBmp)
                             val bmpW = cleanedBmp.width.toFloat()
                             val bmpH = cleanedBmp.height.toFloat()
+                            val radiusScale = bmpW / canvasDispWidthPx.coerceAtLeast(1f)
 
                             for (stroke in eraseStrokes) {
                                 for (pt in stroke) {
-                                    val paint = Paint().apply {
-                                        color = pt.color.toArgb()
-                                        isAntiAlias = true
+                                    val cx = pt.offset.x * bmpW
+                                    val cy = pt.offset.y * bmpH
+                                    val r = pt.radius * radiusScale
+                                    if (pt.toolMode == "Blur Mask") {
+                                        val block = (r * 0.42f).toInt().coerceIn(10, 26)
+                                        val minX = (cx - r).toInt().coerceIn(0, cleanedBmp.width - 1)
+                                        val maxX = (cx + r).toInt().coerceIn(0, cleanedBmp.width - 1)
+                                        val minY = (cy - r).toInt().coerceIn(0, cleanedBmp.height - 1)
+                                        val maxY = (cy + r).toInt().coerceIn(0, cleanedBmp.height - 1)
+                                        val p = Paint()
+                                        var by = minY
+                                        while (by <= maxY) {
+                                            var bx = minX
+                                            while (bx <= maxX) {
+                                                val dx = (bx + block / 2f) - cx
+                                                val dy = (by + block / 2f) - cy
+                                                if (dx * dx + dy * dy <= r * r) {
+                                                    val sampleX = (bx + block / 2).coerceIn(0, documentBitmap.width - 1)
+                                                    val sampleY = (by + block / 2).coerceIn(0, documentBitmap.height - 1)
+                                                    p.color = documentBitmap.getPixel(sampleX, sampleY)
+                                                    canvas.drawRect(
+                                                        bx.toFloat(),
+                                                        by.toFloat(),
+                                                        (bx + block).coerceAtMost(cleanedBmp.width).toFloat(),
+                                                        (by + block).coerceAtMost(cleanedBmp.height).toFloat(),
+                                                        p
+                                                    )
+                                                }
+                                                bx += block
+                                            }
+                                            by += block
+                                        }
+                                    } else {
+                                        val paint = Paint().apply {
+                                            color = if (pt.toolMode == "Blackout Redact") android.graphics.Color.rgb(11, 15, 25) else pt.color.toArgb()
+                                            isAntiAlias = true
+                                        }
+                                        canvas.drawCircle(cx, cy, r, paint)
                                     }
-                                    canvas.drawCircle(pt.offset.x * bmpW, pt.offset.y * bmpH, pt.radius * (bmpW / 400f), paint)
                                 }
                             }
 
                             onCleanedDocumentReady(cleanedBmp)
-                            Toast.makeText(context, "Document cleaned successfully!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Document cleaned & redacted!", Toast.LENGTH_SHORT).show()
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00C853))
                     ) {
@@ -2450,74 +3237,86 @@ fun SmartEraseStudioView(
                     .padding(8.dp),
                 contentAlignment = Alignment.Center
             ) {
-                val boxW = maxWidth
-                val boxH = maxHeight
                 val density = LocalDensity.current
+                val availWPx = with(density) { maxWidth.toPx() }
+                val availHPx = with(density) { maxHeight.toPx() }
+                val bmpAspect = (documentBitmap.width.toFloat() / documentBitmap.height.toFloat().coerceAtLeast(1f)).coerceIn(0.1f, 10f)
+                val availAspect = availWPx / availHPx.coerceAtLeast(1f)
+                val (dispWPx, dispHPx) = if (bmpAspect > availAspect) {
+                    availWPx to (availWPx / bmpAspect)
+                } else {
+                    (availHPx * bmpAspect) to availHPx
+                }
+                canvasDispWidthPx = dispWPx
+                val dispWDp = with(density) { dispWPx.toDp() }
+                val dispHDp = with(density) { dispHPx.toDp() }
 
-                Image(
-                    bitmap = documentBitmap.asImageBitmap(),
-                    contentDescription = "Document to Erase",
+                Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(8.dp)),
-                    contentScale = ContentScale.Fit
-                )
+                        .size(dispWDp, dispHDp)
+                        .clip(RoundedCornerShape(8.dp))
+                ) {
+                    Image(
+                        bitmap = documentBitmap.asImageBitmap(),
+                        contentDescription = "Document to Erase",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.FillBounds
+                    )
 
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(eraseRadius, activeEraserColor) {
-                            detectDragGestures(
-                                onDragStart = { offset ->
-                                    with(density) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(eraseRadius, activeEraserColor, selectedTone, dispWPx, dispHPx) {
+                                detectDragGestures(
+                                    onDragStart = { offset ->
                                         currentStroke.clear()
                                         currentStroke.add(
                                             ErasePoint(
-                                                offset = Offset(offset.x / boxW.toPx(), offset.y / boxH.toPx()),
+                                                offset = Offset((offset.x / dispWPx).coerceIn(0f, 1f), (offset.y / dispHPx).coerceIn(0f, 1f)),
                                                 radius = eraseRadius,
-                                                color = activeEraserColor
+                                                color = activeEraserColor,
+                                                toolMode = selectedTone
                                             )
                                         )
+                                    },
+                                    onDragEnd = {
+                                        if (currentStroke.isNotEmpty()) {
+                                            eraseStrokes.add(currentStroke.toList())
+                                            currentStroke.clear()
+                                        }
                                     }
-                                },
-                                onDragEnd = {
-                                    if (currentStroke.isNotEmpty()) {
-                                        eraseStrokes.add(currentStroke.toList())
-                                        currentStroke.clear()
-                                    }
-                                }
-                            ) { change, _ ->
-                                change.consume()
-                                with(density) {
+                                ) { change, _ ->
+                                    change.consume()
                                     currentStroke.add(
                                         ErasePoint(
-                                            offset = Offset(change.position.x / boxW.toPx(), change.position.y / boxH.toPx()),
+                                            offset = Offset((change.position.x / dispWPx).coerceIn(0f, 1f), (change.position.y / dispHPx).coerceIn(0f, 1f)),
                                             radius = eraseRadius,
-                                            color = activeEraserColor
+                                            color = activeEraserColor,
+                                            toolMode = selectedTone
                                         )
                                     )
                                 }
                             }
-                        }
-                ) {
-                    val w = size.width
-                    val h = size.height
+                    ) {
+                        val w = size.width
+                        val h = size.height
 
-                    for (stroke in eraseStrokes) {
-                        for (pt in stroke) {
+                        for (stroke in eraseStrokes) {
+                            for (pt in stroke) {
+                                drawCircle(
+                                    color = pt.color,
+                                    radius = pt.radius,
+                                    center = Offset(pt.offset.x * w, pt.offset.y * h)
+                                )
+                            }
+                        }
+                        for (pt in currentStroke) {
                             drawCircle(
                                 color = pt.color,
                                 radius = pt.radius,
                                 center = Offset(pt.offset.x * w, pt.offset.y * h)
                             )
                         }
-                    }
-                    for (pt in currentStroke) {
-                        drawCircle(
-                            color = pt.color,
-                            radius = pt.radius,
-                            center = Offset(pt.offset.x * w, pt.offset.y * h)
-                        )
                     }
                 }
             }
@@ -2530,13 +3329,34 @@ fun SmartEraseStudioView(
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        "Swipe over fingers, stains, shadows or unwanted marks to erase them:",
+                        "Swipe to erase marks, apply solid Blackout Redact, or Blur sensitive details:",
                         fontSize = 11.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("Auto Paper", "Pure White", "Blackout Redact", "Blur Mask").forEach { tone ->
+                            val isSel = selectedTone == tone
+                            AssistChip(
+                                onClick = { selectedTone = tone },
+                                label = { Text(tone, fontSize = 11.sp) },
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = if (isSel) {
+                                        if (tone == "Blackout Redact" || tone == "Blur Mask") Color(0xFF0F172A) else Color(0xFF00C853).copy(alpha = 0.22f)
+                                    } else MaterialTheme.colorScheme.surfaceVariant,
+                                    labelColor = if (isSel && (tone == "Blackout Redact" || tone == "Blur Mask")) Color.White else MaterialTheme.colorScheme.onSurface
+                                )
+                            )
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -2556,32 +3376,7 @@ fun SmartEraseStudioView(
                             }
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("Auto Paper", "Pure White").forEach { tone ->
-                                val isSel = selectedTone == tone
-                                AssistChip(
-                                    onClick = { selectedTone = tone },
-                                    label = { Text(tone, fontSize = 11.sp) },
-                                    colors = AssistChipDefaults.assistChipColors(
-                                        containerColor = if (isSel) Color(0xFF00C853).copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant
-                                    )
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Strokes: ${eraseStrokes.size}",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedButton(
                                 onClick = {
                                     if (eraseStrokes.isNotEmpty()) {
@@ -2592,14 +3387,14 @@ fun SmartEraseStudioView(
                             ) {
                                 Icon(Icons.Default.Undo, null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Undo")
+                                Text("Undo", fontSize = 11.sp)
                             }
 
                             TextButton(
                                 onClick = { eraseStrokes.clear() },
                                 enabled = eraseStrokes.isNotEmpty()
                             ) {
-                                Text("Reset All", color = MaterialTheme.colorScheme.error)
+                                Text("Reset", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
                             }
                         }
                     }
@@ -2622,10 +3417,16 @@ fun LiveCameraViewfinderView(
     onFeatureModeChanged: (String) -> Unit,
     idCardStep: Int,
     idCardFrontBitmap: Bitmap?,
+    idTemplateType: IdTemplateType = IdTemplateType.CNIC,
+    onIdTemplateChanged: (IdTemplateType) -> Unit = {},
+    collageCount: Int = 0,
+    onBuildCollageNow: () -> Unit = {},
+    onClearCollage: () -> Unit = {},
     onResetIdCard: () -> Unit,
     onFinishSingleSideIdCard: () -> Unit,
     batchCount: Int,
     onImageCaptured: (Bitmap, DocCorners?) -> Unit,
+    onClose: () -> Unit,
     onSwitchToLibrary: () -> Unit,
     onOpenAllFeatures: () -> Unit,
     onOpenReorderPages: () -> Unit = {},
@@ -2641,16 +3442,18 @@ fun LiveCameraViewfinderView(
 
     var flashMode by remember { mutableStateOf("Off") }
     var showGrid by remember { mutableStateOf(false) }
+    var isHdEnabled by remember { mutableStateOf(true) }
+    var showMoreMenu by remember { mutableStateOf(false) }
 
     // Live Quadrilateral Corner Coordinates (Normalized 0.0 to 1.0)
-    var tlX by remember { mutableFloatStateOf(0.10f) }
-    var tlY by remember { mutableFloatStateOf(0.16f) }
-    var trX by remember { mutableFloatStateOf(0.90f) }
-    var trY by remember { mutableFloatStateOf(0.16f) }
-    var brX by remember { mutableFloatStateOf(0.90f) }
-    var brY by remember { mutableFloatStateOf(0.82f) }
-    var blX by remember { mutableFloatStateOf(0.10f) }
-    var blY by remember { mutableFloatStateOf(0.82f) }
+    var tlX by remember { mutableFloatStateOf(0.015f) }
+    var tlY by remember { mutableFloatStateOf(0.015f) }
+    var trX by remember { mutableFloatStateOf(0.985f) }
+    var trY by remember { mutableFloatStateOf(0.015f) }
+    var brX by remember { mutableFloatStateOf(0.985f) }
+    var brY by remember { mutableFloatStateOf(0.985f) }
+    var blX by remember { mutableFloatStateOf(0.015f) }
+    var blY by remember { mutableFloatStateOf(0.985f) }
 
     var isUserDragging by remember { mutableStateOf(false) }
     var activeHandle by remember { mutableStateOf<String?>(null) }
@@ -2761,500 +3564,28 @@ fun LiveCameraViewfinderView(
         }
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        if (hasCameraPermission) {
-            AndroidView(
-                factory = { previewView },
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Icon(Icons.Default.CameraAlt, null, tint = Color.White, modifier = Modifier.size(64.dp))
-                Spacer(modifier = Modifier.height(16.dp))
-                Text("Camera Permission Required", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    "Please grant camera access to scan documents and detect edges in real time.",
-                    color = Color.LightGray,
-                    fontSize = 12.sp,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Button(
-                    onClick = { permissionLauncher.launch(android.Manifest.permission.CAMERA) },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00B4D8))
-                ) {
-                    Text("Grant Permission")
-                }
-            }
-        }
-
-        // Interactive Quadrilateral Overlay & Draggable Edge/Corner Handles
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            val boxW = maxWidth.value
-            val boxH = maxHeight.value
-            val density = LocalDensity.current
-            val boxWPx = with(density) { maxWidth.toPx() }
-            val boxHPx = with(density) { maxHeight.toPx() }
-
-            val animSpec = if (isUserDragging) snap() else tween<Float>(durationMillis = 180, easing = FastOutSlowInEasing)
-            val curTlX by animateFloatAsState(targetValue = tlX, animationSpec = animSpec, label = "tlX")
-            val curTlY by animateFloatAsState(targetValue = tlY, animationSpec = animSpec, label = "tlY")
-            val curTrX by animateFloatAsState(targetValue = trX, animationSpec = animSpec, label = "trX")
-            val curTrY by animateFloatAsState(targetValue = trY, animationSpec = animSpec, label = "trY")
-            val curBrX by animateFloatAsState(targetValue = brX, animationSpec = animSpec, label = "brX")
-            val curBrY by animateFloatAsState(targetValue = brY, animationSpec = animSpec, label = "brY")
-            val curBlX by animateFloatAsState(targetValue = blX, animationSpec = animSpec, label = "blX")
-            val curBlY by animateFloatAsState(targetValue = blY, animationSpec = animSpec, label = "blY")
-
-            // Canvas Drawing: Mask Scrim + Quadrilateral Lines + Midpoint Anchors
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-
-                val pTl = Offset(curTlX * w, curTlY * h)
-                val pTr = Offset(curTrX * w, curTrY * h)
-                val pBr = Offset(curBrX * w, curBrY * h)
-                val pBl = Offset(curBlX * w, curBlY * h)
-
-                // Darken outside the document frame so the document pops out
-                val maskPath = Path().apply {
-                    moveTo(0f, 0f)
-                    lineTo(w, 0f)
-                    lineTo(w, h)
-                    lineTo(0f, h)
-                    close()
-
-                    moveTo(pTl.x, pTl.y)
-                    lineTo(pBl.x, pBl.y)
-                    lineTo(pBr.x, pBr.y)
-                    lineTo(pTr.x, pTr.y)
-                    close()
-
-                    fillType = PathFillType.EvenOdd
-                }
-                drawPath(maskPath, color = Color.Black.copy(alpha = 0.28f))
-
-                // High-visibility neon boundary lines with smooth glow
-                val quadColor = when {
-                    hasUserManuallyAdjusted -> Color(0xFF00B4D8)
-                    isDocDetected -> Color(0xFF00FFA3)
-                    else -> Color(0xFF00FFA3).copy(alpha = 0.85f)
-                }
-
-                // Soft neon glow underlay
-                drawLine(color = quadColor.copy(alpha = 0.35f), start = pTl, end = pTr, strokeWidth = 8f, cap = StrokeCap.Round)
-                drawLine(color = quadColor.copy(alpha = 0.35f), start = pTr, end = pBr, strokeWidth = 8f, cap = StrokeCap.Round)
-                drawLine(color = quadColor.copy(alpha = 0.35f), start = pBr, end = pBl, strokeWidth = 8f, cap = StrokeCap.Round)
-                drawLine(color = quadColor.copy(alpha = 0.35f), start = pBl, end = pTl, strokeWidth = 8f, cap = StrokeCap.Round)
-
-                // Crisp sharp overlay line
-                drawLine(color = quadColor, start = pTl, end = pTr, strokeWidth = 3f, cap = StrokeCap.Round)
-                drawLine(color = quadColor, start = pTr, end = pBr, strokeWidth = 3f, cap = StrokeCap.Round)
-                drawLine(color = quadColor, start = pBr, end = pBl, strokeWidth = 3f, cap = StrokeCap.Round)
-                drawLine(color = quadColor, start = pBl, end = pTl, strokeWidth = 3f, cap = StrokeCap.Round)
-
-                if (showGrid) {
-                    val gridColor = Color.White.copy(alpha = 0.2f)
-                    drawLine(color = gridColor, start = Offset(w / 3f, 0f), end = Offset(w / 3f, h), strokeWidth = 1f)
-                    drawLine(color = gridColor, start = Offset(2 * w / 3f, 0f), end = Offset(2 * w / 3f, h), strokeWidth = 1f)
-                    drawLine(color = gridColor, start = Offset(0f, h / 3f), end = Offset(w, h / 3f), strokeWidth = 1f)
-                    drawLine(color = gridColor, start = Offset(0f, 2 * h / 3f), end = Offset(w, 2 * h / 3f), strokeWidth = 1f)
-                }
-            }
-
-            // ==========================================
-            // 4 DRAGGABLE CORNER HANDLES
-            // ==========================================
-
-            // Top-Left Corner Handle
-            Box(
-                modifier = Modifier
-                    .offset(x = (tlX * boxW).dp - 24.dp, y = (tlY * boxH).dp - 24.dp)
-                    .size(48.dp)
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = {
-                                isUserDragging = true
-                                activeHandle = "TL"
-                                hasUserManuallyAdjusted = true
-                            },
-                            onDragEnd = {
-                                isUserDragging = false
-                                activeHandle = null
-                            }
-                        ) { change, dragAmount ->
-                            change.consume()
-                            tlX = (tlX + dragAmount.x / boxWPx).coerceIn(0.01f, trX - 0.05f)
-                            tlY = (tlY + dragAmount.y / boxHPx).coerceIn(0.01f, blY - 0.05f)
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(if (activeHandle == "TL") 44.dp else 36.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF00FFA3).copy(alpha = 0.30f))
-                )
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF00FFA3))
-                        .border(2.5.dp, Color.White, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color.Black))
-                }
-            }
-
-            // Top-Right Corner Handle
-            Box(
-                modifier = Modifier
-                    .offset(x = (trX * boxW).dp - 24.dp, y = (trY * boxH).dp - 24.dp)
-                    .size(48.dp)
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = {
-                                isUserDragging = true
-                                activeHandle = "TR"
-                                hasUserManuallyAdjusted = true
-                            },
-                            onDragEnd = {
-                                isUserDragging = false
-                                activeHandle = null
-                            }
-                        ) { change, dragAmount ->
-                            change.consume()
-                            trX = (trX + dragAmount.x / boxWPx).coerceIn(tlX + 0.05f, 0.99f)
-                            trY = (trY + dragAmount.y / boxHPx).coerceIn(0.01f, brY - 0.05f)
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(if (activeHandle == "TR") 44.dp else 36.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF00FFA3).copy(alpha = 0.30f))
-                )
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF00FFA3))
-                        .border(2.5.dp, Color.White, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color.Black))
-                }
-            }
-
-            // Bottom-Right Corner Handle
-            Box(
-                modifier = Modifier
-                    .offset(x = (brX * boxW).dp - 24.dp, y = (brY * boxH).dp - 24.dp)
-                    .size(48.dp)
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = {
-                                isUserDragging = true
-                                activeHandle = "BR"
-                                hasUserManuallyAdjusted = true
-                            },
-                            onDragEnd = {
-                                isUserDragging = false
-                                activeHandle = null
-                            }
-                        ) { change, dragAmount ->
-                            change.consume()
-                            brX = (brX + dragAmount.x / boxWPx).coerceIn(blX + 0.05f, 0.99f)
-                            brY = (brY + dragAmount.y / boxHPx).coerceIn(trY + 0.05f, 0.99f)
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(if (activeHandle == "BR") 44.dp else 36.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF00FFA3).copy(alpha = 0.30f))
-                )
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF00FFA3))
-                        .border(2.5.dp, Color.White, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color.Black))
-                }
-            }
-
-            // Bottom-Left Corner Handle
-            Box(
-                modifier = Modifier
-                    .offset(x = (blX * boxW).dp - 24.dp, y = (blY * boxH).dp - 24.dp)
-                    .size(48.dp)
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = {
-                                isUserDragging = true
-                                activeHandle = "BL"
-                                hasUserManuallyAdjusted = true
-                            },
-                            onDragEnd = {
-                                isUserDragging = false
-                                activeHandle = null
-                            }
-                        ) { change, dragAmount ->
-                            change.consume()
-                            blX = (blX + dragAmount.x / boxWPx).coerceIn(0.01f, brX - 0.05f)
-                            blY = (blY + dragAmount.y / boxHPx).coerceIn(tlY + 0.05f, 0.99f)
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(if (activeHandle == "BL") 44.dp else 36.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF00FFA3).copy(alpha = 0.30f))
-                )
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF00FFA3))
-                        .border(2.5.dp, Color.White, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color.Black))
-                }
-            }
-
-            // ==========================================
-            // 4 DRAGGABLE EDGE MIDPOINT HANDLES
-            // ==========================================
-
-            // Top Edge Midpoint Handle (translates Top Edge up/down)
-            val midTopX = (tlX + trX) / 2f
-            val midTopY = (tlY + trY) / 2f
-            Box(
-                modifier = Modifier
-                    .offset(x = (midTopX * boxW).dp - 24.dp, y = (midTopY * boxH).dp - 16.dp)
-                    .size(width = 48.dp, height = 32.dp)
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = {
-                                isUserDragging = true
-                                activeHandle = "EDGE_TOP"
-                                hasUserManuallyAdjusted = true
-                            },
-                            onDragEnd = {
-                                isUserDragging = false
-                                activeHandle = null
-                            }
-                        ) { change, dragAmount ->
-                            change.consume()
-                            val dy = dragAmount.y / boxHPx
-                            tlY = (tlY + dy).coerceIn(0.01f, blY - 0.05f)
-                            trY = (trY + dy).coerceIn(0.01f, brY - 0.05f)
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color.Black.copy(alpha = 0.75f),
-                    border = BorderStroke(1.5.dp, Color(0xFF00B4D8)),
-                    modifier = Modifier.size(width = 34.dp, height = 18.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(Color.White))
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(Color.White))
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(Color.White))
-                    }
-                }
-            }
-
-            // Bottom Edge Midpoint Handle (translates Bottom Edge up/down)
-            val midBotX = (blX + brX) / 2f
-            val midBotY = (blY + brY) / 2f
-            Box(
-                modifier = Modifier
-                    .offset(x = (midBotX * boxW).dp - 24.dp, y = (midBotY * boxH).dp - 16.dp)
-                    .size(width = 48.dp, height = 32.dp)
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = {
-                                isUserDragging = true
-                                activeHandle = "EDGE_BOT"
-                                hasUserManuallyAdjusted = true
-                            },
-                            onDragEnd = {
-                                isUserDragging = false
-                                activeHandle = null
-                            }
-                        ) { change, dragAmount ->
-                            change.consume()
-                            val dy = dragAmount.y / boxHPx
-                            blY = (blY + dy).coerceIn(tlY + 0.05f, 0.99f)
-                            brY = (brY + dy).coerceIn(trY + 0.05f, 0.99f)
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color.Black.copy(alpha = 0.75f),
-                    border = BorderStroke(1.5.dp, Color(0xFF00B4D8)),
-                    modifier = Modifier.size(width = 34.dp, height = 18.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(Color.White))
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(Color.White))
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(Color.White))
-                    }
-                }
-            }
-
-            // Left Edge Midpoint Handle (translates Left Edge left/right)
-            val midLeftX = (tlX + blX) / 2f
-            val midLeftY = (tlY + blY) / 2f
-            Box(
-                modifier = Modifier
-                    .offset(x = (midLeftX * boxW).dp - 16.dp, y = (midLeftY * boxH).dp - 24.dp)
-                    .size(width = 32.dp, height = 48.dp)
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = {
-                                isUserDragging = true
-                                activeHandle = "EDGE_LEFT"
-                                hasUserManuallyAdjusted = true
-                            },
-                            onDragEnd = {
-                                isUserDragging = false
-                                activeHandle = null
-                            }
-                        ) { change, dragAmount ->
-                            change.consume()
-                            val dx = dragAmount.x / boxWPx
-                            tlX = (tlX + dx).coerceIn(0.01f, trX - 0.05f)
-                            blX = (blX + dx).coerceIn(0.01f, brX - 0.05f)
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color.Black.copy(alpha = 0.75f),
-                    border = BorderStroke(1.5.dp, Color(0xFF00B4D8)),
-                    modifier = Modifier.size(width = 18.dp, height = 34.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(Color.White))
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(Color.White))
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(Color.White))
-                    }
-                }
-            }
-
-            // Right Edge Midpoint Handle (translates Right Edge left/right)
-            val midRightX = (trX + brX) / 2f
-            val midRightY = (trY + brY) / 2f
-            Box(
-                modifier = Modifier
-                    .offset(x = (midRightX * boxW).dp - 16.dp, y = (midRightY * boxH).dp - 24.dp)
-                    .size(width = 32.dp, height = 48.dp)
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = {
-                                isUserDragging = true
-                                activeHandle = "EDGE_RIGHT"
-                                hasUserManuallyAdjusted = true
-                            },
-                            onDragEnd = {
-                                isUserDragging = false
-                                activeHandle = null
-                            }
-                        ) { change, dragAmount ->
-                            change.consume()
-                            val dx = dragAmount.x / boxWPx
-                            trX = (trX + dx).coerceIn(tlX + 0.05f, 0.99f)
-                            brX = (brX + dx).coerceIn(blX + 0.05f, 0.99f)
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color.Black.copy(alpha = 0.75f),
-                    border = BorderStroke(1.5.dp, Color(0xFF00B4D8)),
-                    modifier = Modifier.size(width = 18.dp, height = 34.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(Color.White))
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(Color.White))
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(Color.White))
-                    }
-                }
-            }
-        }
-
-        // Top Toolbar
+        // 1. Clean Top Black Camera Toolbar: X on left, Flash + Auto-Edge + HD + More on right
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .background(Color.Black.copy(alpha = 0.45f))
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .background(Color.Black)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onSwitchToLibrary) {
-                Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+            IconButton(onClick = onClose) {
+                Icon(Icons.Default.Close, contentDescription = "Close Scanner", tint = Color.White, modifier = Modifier.size(24.dp))
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 IconButton(onClick = {
                     flashMode = when (flashMode) {
                         "Off" -> "On"
@@ -3269,409 +3600,649 @@ fun LiveCameraViewfinderView(
                             else -> Icons.Default.FlashOff
                         },
                         contentDescription = "Flash",
-                        tint = if (flashMode != "Off") Color(0xFFFFD600) else Color.White
+                        tint = if (flashMode != "Off") Color(0xFFFFD600) else Color.White,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 
-                IconButton(onClick = { showGrid = !showGrid }) {
-                    Icon(
-                        imageVector = Icons.Default.GridView,
-                        contentDescription = "Grid",
-                        tint = if (showGrid) Color(0xFF00FFA3) else Color.White
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = Color.White.copy(alpha = 0.2f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.4f))
-                ) {
-                    Text(
-                        text = "HD",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-
-                IconButton(onClick = onOpenReorderPages) {
-                    Icon(
-                        imageVector = Icons.Default.Layers,
-                        contentDescription = "Reorder Pages",
-                        tint = if (batchCount > 0) Color(0xFF00FFA3) else Color.White
-                    )
-                }
-            }
-        }
-
-        // Dynamic, Intelligent Document Guidance Pill (Non-robotic, only green when document exists!)
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = when {
-                featureMode == "ID Cards" -> Color(0xFF1A237E)
-                featureMode == "Book" -> Color(0xFF4A148C)
-                featureMode == "To Word" -> Color(0xFF0D47A1)
-                featureMode == "Extract Text" -> Color(0xFF004D40)
-                hasUserManuallyAdjusted -> Color(0xFF0F2537)
-                isDocDetected -> Color(0xFF0F2E22)
-                else -> Color.Black.copy(alpha = 0.70f)
-            },
-            border = BorderStroke(
-                1.2.dp,
-                when {
-                    featureMode == "ID Cards" -> Color(0xFF82B1FF)
-                    featureMode == "Book" -> Color(0xFFE040FB)
-                    featureMode == "To Word" -> Color(0xFF448AFF)
-                    featureMode == "Extract Text" -> Color(0xFF64FFDA)
-                    hasUserManuallyAdjusted -> Color(0xFF00B4D8)
-                    isDocDetected -> Color(0xFF00FFA3)
-                    else -> Color.White.copy(alpha = 0.35f)
-                }
-            ),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = 65.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(9.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                featureMode == "ID Cards" -> Color(0xFF82B1FF)
-                                featureMode == "Book" -> Color(0xFFE040FB)
-                                featureMode == "To Word" -> Color(0xFF448AFF)
-                                featureMode == "Extract Text" -> Color(0xFF64FFDA)
-                                hasUserManuallyAdjusted -> Color(0xFF00B4D8)
-                                isDocDetected -> Color(0xFF00FFA3)
-                                else -> Color(0xFFFFB74D)
-                            }
-                        )
-                )
-                Text(
-                    text = when {
-                        featureMode == "ID Cards" -> if (idCardStep == 1) "💳 ID Card: Step 1 of 2 (Scan Front)" else "💳 ID Card: Step 2 of 2 (Scan Back)"
-                        featureMode == "Book" -> "📖 Book Spread Mode (Auto-Split Left & Right)"
-                        featureMode == "To Word" -> "📝 To Word Mode: Scan to export .docx"
-                        featureMode == "Extract Text" -> "🔤 Extract Text: Scan to OCR"
-                        featureMode == "Sign" -> "✍️ Sign Mode: Scan to add E-Signature"
-                        featureMode == "Smart Erase" -> "🪄 Smart Erase: Scan to clean stains"
-                        hasUserManuallyAdjusted -> "✏️ Custom Edges Active (Draggable)"
-                        isDocDetected -> "🟢 Document Detected (${(detectionConfidence * 100).toInt()}%)"
-                        else -> "⚪ Align document inside frame"
-                    },
-                    color = Color.White,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-
-        // ID Card Front Preview Badge (When waiting for back side)
-        if (featureMode == "ID Cards" && idCardStep == 2 && idCardFrontBitmap != null) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = Color.Black.copy(alpha = 0.85f),
-                border = BorderStroke(1.dp, Color(0xFF00FFA3)),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = (-12).dp, y = 110.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text("Front Saved ✓", color = Color(0xFF00FFA3), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Image(
-                        bitmap = idCardFrontBitmap.asImageBitmap(),
-                        contentDescription = "Front Side",
-                        modifier = Modifier
-                            .size(width = 60.dp, height = 38.dp)
-                            .clip(RoundedCornerShape(4.dp)),
-                        contentScale = ContentScale.Crop
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "Single-Side",
-                            color = Color.White,
-                            fontSize = 9.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFF00C853))
-                                .clickable { onFinishSingleSideIdCard() }
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                        )
-                        Text(
-                            text = "Reset",
-                            color = Color.LightGray,
-                            fontSize = 9.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color.DarkGray)
-                                .clickable { onResetIdCard() }
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Floating Quick Framing Controls Row (Auto-Detect, Full Frame, Reset)
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 158.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AssistChip(
-                onClick = {
+                // Auto Edge / Magic Enhance toggle
+                IconButton(onClick = {
                     hasUserManuallyAdjusted = false
-                    isAutoDetectActive = true
-                    val currentBmp = previewView.bitmap
-                    if (currentBmp != null) {
-                        val result = DocumentEdgeProcessor.detectDocument(currentBmp)
-                        isDocDetected = result.isDetected
-                        detectionConfidence = result.confidence
-                        detectionMessage = result.statusMessage
-                        if (result.isDetected) {
-                            val c = result.corners
-                            tlX = c.topLeft.x; tlY = c.topLeft.y
-                            trX = c.topRight.x; trY = c.topRight.y
-                            brX = c.bottomRight.x; brY = c.bottomRight.y
-                            blX = c.bottomLeft.x; blY = c.bottomLeft.y
-                            Toast.makeText(context, "Document edges auto-detected", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(context, "Position document inside frame", Toast.LENGTH_SHORT).show()
+                    isAutoDetectActive = !isAutoDetectActive
+                    if (isAutoDetectActive) {
+                        val currentBmp = previewView.bitmap
+                        if (currentBmp != null) {
+                            val result = DocumentEdgeProcessor.detectDocument(currentBmp)
+                            isDocDetected = result.isDetected
+                            detectionConfidence = result.confidence
+                            if (result.isDetected) {
+                                val c = result.corners
+                                tlX = c.topLeft.x; tlY = c.topLeft.y
+                                trX = c.topRight.x; trY = c.topRight.y
+                                brX = c.bottomRight.x; brY = c.bottomRight.y
+                                blX = c.bottomLeft.x; blY = c.bottomLeft.y
+                            }
                         }
                     }
-                },
-                label = { Text("🪄 Auto Edge", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
-                colors = AssistChipDefaults.assistChipColors(
-                    containerColor = if (isAutoDetectActive && !hasUserManuallyAdjusted) Color(0xFF0F3B2C) else Color(0xFF1E293B)
-                ),
-                border = BorderStroke(1.dp, if (isAutoDetectActive && !hasUserManuallyAdjusted) Color(0xFF00FFA3) else Color.White.copy(alpha = 0.3f))
-            )
+                    Toast.makeText(
+                        context,
+                        if (isAutoDetectActive) "Auto Edge Detection On" else "Auto Edge Detection Off",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = "Auto Edge Detection",
+                        tint = if (isAutoDetectActive) Color(0xFF00CFA3) else Color.White,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
 
-            AssistChip(
-                onClick = {
-                    hasUserManuallyAdjusted = true
-                    isAutoDetectActive = false
-                    tlX = 0.03f; tlY = 0.05f
-                    trX = 0.97f; trY = 0.05f
-                    brX = 0.97f; brY = 0.95f
-                    blX = 0.03f; blY = 0.95f
-                },
-                label = { Text("🔲 Full Page", color = Color.White, fontSize = 11.sp) },
-                colors = AssistChipDefaults.assistChipColors(containerColor = Color(0xFF1E293B)),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
-            )
+                // Crisp HD Toggle Badge
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .clickable {
+                            isHdEnabled = !isHdEnabled
+                            Toast.makeText(context, if (isHdEnabled) "HD Scan Enabled" else "Standard Resolution", Toast.LENGTH_SHORT).show()
+                        }
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = if (isHdEnabled) Color.White else Color.Transparent,
+                        border = BorderStroke(1.5.dp, Color.White)
+                    ) {
+                        Text(
+                            text = "HD",
+                            color = if (isHdEnabled) Color.Black else Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 10.sp,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
 
-            if (hasUserManuallyAdjusted) {
-                AssistChip(
-                    onClick = {
-                        hasUserManuallyAdjusted = false
-                        isAutoDetectActive = true
-                        tlX = 0.10f; tlY = 0.16f
-                        trX = 0.90f; trY = 0.16f
-                        brX = 0.90f; brY = 0.82f
-                        blX = 0.10f; blY = 0.82f
-                    },
-                    label = { Text("↺ Reset", color = Color.White, fontSize = 11.sp) },
-                    colors = AssistChipDefaults.assistChipColors(containerColor = Color(0xFF1E293B)),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
-                )
+                // Three-dot Overflow Menu (Doc Library, Grid, Full Frame, Reset, Reorder)
+                Box {
+                    IconButton(onClick = { showMoreMenu = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "More Options", tint = Color.White, modifier = Modifier.size(22.dp))
+                    }
+                    androidx.compose.material3.DropdownMenu(
+                        expanded = showMoreMenu,
+                        onDismissRequest = { showMoreMenu = false }
+                    ) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("Doc Library") },
+                            leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                onSwitchToLibrary()
+                            }
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(if (showGrid) "Hide Grid" else "Show Grid") },
+                            leadingIcon = { Icon(Icons.Default.GridOn, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                showGrid = !showGrid
+                            }
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("Full Page Frame") },
+                            leadingIcon = { Icon(Icons.Default.CropFree, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                hasUserManuallyAdjusted = true
+                                isAutoDetectActive = false
+                                tlX = 0.02f; tlY = 0.02f
+                                trX = 0.98f; trY = 0.02f
+                                brX = 0.98f; brY = 0.98f
+                                blX = 0.02f; blY = 0.98f
+                            }
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("Reset Edge Frame") },
+                            leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                hasUserManuallyAdjusted = false
+                                isAutoDetectActive = true
+                                tlX = 0.04f; tlY = 0.04f
+                                trX = 0.96f; trY = 0.04f
+                                brX = 0.96f; brY = 0.96f
+                                blX = 0.04f; blY = 0.96f
+                            }
+                        )
+                        if (batchCount > 0) {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Reorder Batch ($batchCount)") },
+                                leadingIcon = { Icon(Icons.Default.Layers, contentDescription = null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onOpenReorderPages()
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        // Bottom Control Bar
-        Column(
+        // 2. Large Spacious Camera Viewfinder Area
+        Box(
             modifier = Modifier
+                .weight(1f)
                 .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .background(Color.Black.copy(alpha = 0.85f))
-                .padding(bottom = 12.dp, top = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .clipToBounds()
+                .background(Color(0xFF0A0A0A))
         ) {
-            // Sleek High-Quality Compact Single / Batch Pill
+            if (hasCameraPermission) {
+                AndroidView(
+                    factory = { previewView },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Default.CameraAlt, null, tint = Color.White, modifier = Modifier.size(56.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text("Camera Permission Required", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "Grant camera access to detect document edges in real time.",
+                        color = Color.LightGray,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Button(
+                        onClick = { permissionLauncher.launch(android.Manifest.permission.CAMERA) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00CFA3))
+                    ) {
+                        Text("Allow Camera", color = Color.Black, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Clean Teal Document Boundary Overlay (unobtrusive thin lines + invisible corner drag targets)
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize()
+            ) {
+                val boxW = maxWidth.value
+                val boxH = maxHeight.value
+                val density = LocalDensity.current
+                val boxWPx = with(density) { maxWidth.toPx() }
+                val boxHPx = with(density) { maxHeight.toPx() }
+
+                val animSpec = if (isUserDragging) snap() else tween<Float>(durationMillis = 180, easing = FastOutSlowInEasing)
+                val curTlX by animateFloatAsState(targetValue = tlX, animationSpec = animSpec, label = "tlX")
+                val curTlY by animateFloatAsState(targetValue = tlY, animationSpec = animSpec, label = "tlY")
+                val curTrX by animateFloatAsState(targetValue = trX, animationSpec = animSpec, label = "trX")
+                val curTrY by animateFloatAsState(targetValue = trY, animationSpec = animSpec, label = "trY")
+                val curBrX by animateFloatAsState(targetValue = brX, animationSpec = animSpec, label = "brX")
+                val curBrY by animateFloatAsState(targetValue = brY, animationSpec = animSpec, label = "brY")
+                val curBlX by animateFloatAsState(targetValue = blX, animationSpec = animSpec, label = "blX")
+                val curBlY by animateFloatAsState(targetValue = blY, animationSpec = animSpec, label = "blY")
+
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+
+                    val pTl = Offset(curTlX * w, curTlY * h)
+                    val pTr = Offset(curTrX * w, curTrY * h)
+                    val pBr = Offset(curBrX * w, curBrY * h)
+                    val pBl = Offset(curBlX * w, curBlY * h)
+
+                    val maskPath = Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(w, 0f)
+                        lineTo(w, h)
+                        lineTo(0f, h)
+                        close()
+
+                        moveTo(pTl.x, pTl.y)
+                        lineTo(pBl.x, pBl.y)
+                        lineTo(pBr.x, pBr.y)
+                        lineTo(pTr.x, pTr.y)
+                        close()
+
+                        fillType = PathFillType.EvenOdd
+                    }
+                    drawPath(maskPath, color = Color.Black.copy(alpha = 0.22f))
+
+                    val quadColor = Color(0xFF00CFA3)
+                    drawLine(color = quadColor, start = pTl, end = pTr, strokeWidth = 3f, cap = StrokeCap.Round)
+                    drawLine(color = quadColor, start = pTr, end = pBr, strokeWidth = 3f, cap = StrokeCap.Round)
+                    drawLine(color = quadColor, start = pBr, end = pBl, strokeWidth = 3f, cap = StrokeCap.Round)
+                    drawLine(color = quadColor, start = pBl, end = pTl, strokeWidth = 3f, cap = StrokeCap.Round)
+
+                    if (showGrid) {
+                        val gridColor = Color.White.copy(alpha = 0.22f)
+                        drawLine(color = gridColor, start = Offset(w / 3f, 0f), end = Offset(w / 3f, h), strokeWidth = 1f)
+                        drawLine(color = gridColor, start = Offset(2 * w / 3f, 0f), end = Offset(2 * w / 3f, h), strokeWidth = 1f)
+                        drawLine(color = gridColor, start = Offset(0f, h / 3f), end = Offset(w, h / 3f), strokeWidth = 1f)
+                        drawLine(color = gridColor, start = Offset(0f, 2 * h / 3f), end = Offset(w, 2 * h / 3f), strokeWidth = 1f)
+                    }
+                }
+
+                // Subtle invisible corner drag hitboxes (visible small ring only while actively dragging)
+                Box(
+                    modifier = Modifier
+                        .offset(x = (tlX * boxW).dp - 22.dp, y = (tlY * boxH).dp - 22.dp)
+                        .size(44.dp)
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = { isUserDragging = true; activeHandle = "TL"; hasUserManuallyAdjusted = true },
+                                onDragEnd = { isUserDragging = false; activeHandle = null }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                tlX = (tlX + dragAmount.x / boxWPx).coerceIn(0.01f, trX - 0.05f)
+                                tlY = (tlY + dragAmount.y / boxHPx).coerceIn(0.01f, blY - 0.05f)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (activeHandle == "TL") {
+                        Box(modifier = Modifier.size(18.dp).clip(CircleShape).background(Color(0xFF00CFA3)).border(2.dp, Color.White, CircleShape))
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .offset(x = (trX * boxW).dp - 22.dp, y = (trY * boxH).dp - 22.dp)
+                        .size(44.dp)
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = { isUserDragging = true; activeHandle = "TR"; hasUserManuallyAdjusted = true },
+                                onDragEnd = { isUserDragging = false; activeHandle = null }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                trX = (trX + dragAmount.x / boxWPx).coerceIn(tlX + 0.05f, 0.99f)
+                                trY = (trY + dragAmount.y / boxHPx).coerceIn(0.01f, brY - 0.05f)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (activeHandle == "TR") {
+                        Box(modifier = Modifier.size(18.dp).clip(CircleShape).background(Color(0xFF00CFA3)).border(2.dp, Color.White, CircleShape))
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .offset(x = (brX * boxW).dp - 22.dp, y = (brY * boxH).dp - 22.dp)
+                        .size(44.dp)
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = { isUserDragging = true; activeHandle = "BR"; hasUserManuallyAdjusted = true },
+                                onDragEnd = { isUserDragging = false; activeHandle = null }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                brX = (brX + dragAmount.x / boxWPx).coerceIn(blX + 0.05f, 0.99f)
+                                brY = (brY + dragAmount.y / boxHPx).coerceIn(trY + 0.05f, 0.99f)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (activeHandle == "BR") {
+                        Box(modifier = Modifier.size(18.dp).clip(CircleShape).background(Color(0xFF00CFA3)).border(2.dp, Color.White, CircleShape))
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .offset(x = (blX * boxW).dp - 22.dp, y = (blY * boxH).dp - 22.dp)
+                        .size(44.dp)
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = { isUserDragging = true; activeHandle = "BL"; hasUserManuallyAdjusted = true },
+                                onDragEnd = { isUserDragging = false; activeHandle = null }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                blX = (blX + dragAmount.x / boxWPx).coerceIn(0.01f, brX - 0.05f)
+                                blY = (blY + dragAmount.y / boxHPx).coerceIn(tlY + 0.05f, 0.99f)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (activeHandle == "BL") {
+                        Box(modifier = Modifier.size(18.dp).clip(CircleShape).background(Color(0xFF00CFA3)).border(2.dp, Color.White, CircleShape))
+                    }
+                }
+            }
+
+            // Compact subtle hint badge + ID Template / A4 Collage controls
+            if (featureMode == "ID Cards") {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    IdTemplateType.values().forEach { tmpl ->
+                        val isSel = idTemplateType == tmpl
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (isSel) Color(0xFF00CFA3) else Color.Black.copy(alpha = 0.68f),
+                            border = BorderStroke(1.dp, if (isSel) Color(0xFF00CFA3) else Color.White.copy(alpha = 0.3f)),
+                            modifier = Modifier.clickable { onIdTemplateChanged(tmpl) }
+                        ) {
+                            Text(
+                                text = tmpl.label,
+                                color = if (isSel) Color.Black else Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            } else if (featureMode == "A4 Collage") {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.Black.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, Color(0xFF00CFA3).copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "A4 Collage ($collageCount/4)",
+                            color = Color(0xFF00CFA3),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (collageCount > 0) {
+                            Text(
+                                text = "Build A4 Sheet",
+                                color = Color.Black,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color(0xFF00CFA3))
+                                    .clickable { onBuildCollageNow() }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                            Text(
+                                text = "Clear",
+                                color = Color(0xFFFCA5A5),
+                                fontSize = 10.sp,
+                                modifier = Modifier.clickable { onClearCollage() }
+                            )
+                        }
+                    }
+                }
+            } else if (featureMode != "Scan") {
+                val hintLabel = when (featureMode) {
+                    "Test Paper" -> "Test Paper • Erase Colored Ink & Pencil"
+                    "Whiteboard" -> "Whiteboard • Anti-Glare & Marker Boost"
+                    "Receipt" -> "Receipt AI • Extract Vendor, Items & Total"
+                    "QR / Barcode" -> "QR / Barcode • Point & Scan Any Code"
+                    "Book" -> "Book • Curved Dewarp + 2-Page Split"
+                    "Sign" -> "Sign • Scan to Add Signature"
+                    "Smart Erase" -> "Smart Erase • Clean, Blackout & Blur"
+                    "Extract Text" -> "Extract Text • Multi-Script OCR"
+                    "Translate" -> "Translate • Instant AI Translator"
+                    "AI Summary" -> "AI Summary • Executive Brief & Q&A"
+                    "To Word" -> "To Word • Convert to .docx"
+                    "To PPT" -> "To PPT • Convert to .pptx Slides"
+                    "To Excel" -> "To Excel • Extract Table to .xlsx"
+                    else -> featureMode
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.Black.copy(alpha = 0.62f),
+                    border = BorderStroke(1.dp, Color(0xFF00CFA3).copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                ) {
+                    Text(
+                        text = hintLabel,
+                        color = Color(0xFF00CFA3),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // ID Card Front Captured Mini-Badge (only shown during step 2 of ID Card scan)
+            if (featureMode == "ID Cards" && idCardStep == 2 && idCardFrontBitmap != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.Black.copy(alpha = 0.8f),
+                    border = BorderStroke(1.dp, Color(0xFF00CFA3)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("Front Saved • Scan Back", color = Color(0xFF00CFA3), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Image(
+                            bitmap = idCardFrontBitmap.asImageBitmap(),
+                            contentDescription = "Front Side",
+                            modifier = Modifier
+                                .size(width = 60.dp, height = 38.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Single-Side",
+                                color = Color.Black,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xFF00CFA3))
+                                    .clickable { onFinishSingleSideIdCard() }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                            Text(
+                                text = "Reset",
+                                color = Color.LightGray,
+                                fontSize = 9.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.DarkGray)
+                                    .clickable { onResetIdCard() }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Sleek [ Single | Batch ] Pill inside bottom-center of viewfinder
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = Color(0xFF1E293B).copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                shadowElevation = 3.dp
+                shape = RoundedCornerShape(50),
+                color = Color(0xFF1F2429).copy(alpha = 0.78f),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 14.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Single Button
                     val isSingle = scanMode == "Single"
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                if (isSingle) Color(0xFF00FFA3) else Color.Transparent
-                            )
+                            .clip(RoundedCornerShape(50))
+                            .background(if (isSingle) Color(0xFF7B7F84) else Color.Transparent)
                             .clickable { onScanModeChanged("Single") }
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                            .padding(horizontal = 16.dp, vertical = 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Description,
-                                contentDescription = null,
-                                tint = if (isSingle) Color(0xFF003822) else Color.White.copy(alpha = 0.75f),
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                "Single",
-                                color = if (isSingle) Color(0xFF003822) else Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSingle) FontWeight.ExtraBold else FontWeight.Medium
-                            )
-                        }
+                        Text(
+                            text = "Single",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = if (isSingle) FontWeight.SemiBold else FontWeight.Normal
+                        )
                     }
-
-                    // Batch Button
                     val isBatch = scanMode == "Batch"
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                if (isBatch) Color(0xFF00FFA3) else Color.Transparent
-                            )
+                            .clip(RoundedCornerShape(50))
+                            .background(if (isBatch) Color(0xFF7B7F84) else Color.Transparent)
                             .clickable { onScanModeChanged("Batch") }
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                            .padding(horizontal = 16.dp, vertical = 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.FilterNone,
-                                contentDescription = null,
-                                tint = if (isBatch) Color(0xFF003822) else Color.White.copy(alpha = 0.75f),
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                if (batchCount > 0) "Batch ($batchCount)" else "Batch",
-                                color = if (isBatch) Color(0xFF003822) else Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = if (isBatch) FontWeight.ExtraBold else FontWeight.Medium
-                            )
-                        }
+                        Text(
+                            text = if (batchCount > 0) "Batch ($batchCount)" else "Batch",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = if (isBatch) FontWeight.SemiBold else FontWeight.Normal
+                        )
                     }
                 }
             }
 
-            // Mode Strip
+            // Subtle Mint Pointer Notch on bottom seam
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(Color(0xFF00CFA3))
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 2.dp)
+                    .size(width = 16.dp, height = 3.dp)
+                    .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                    .background(Color(0xFF00CFA3))
+            )
+        }
+
+        // 3. Clean Bottom Black Control Area (Mode Strip + Shutter Action Row — NO footer menu)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.Black)
+                .navigationBarsPadding()
+                .padding(top = 8.dp, bottom = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Horizontal Mode Strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    .padding(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                listOf("Extract Text", "To Word", "Sign", "Scan", "Smart Erase", "ID Cards", "Book").forEach { mode ->
+                listOf(
+                    "Test Paper",
+                    "Whiteboard",
+                    "Receipt",
+                    "QR / Barcode",
+                    "A4 Collage",
+                    "Extract Text",
+                    "To Word",
+                    "To PPT",
+                    "To Excel",
+                    "Translate",
+                    "AI Summary",
+                    "Sign",
+                    "Scan",
+                    "Smart Erase",
+                    "ID Cards",
+                    "Book"
+                ).forEach { mode ->
                     val isSelected = mode == featureMode
+                    Text(
+                        text = mode,
+                        color = if (isSelected) Color(0xFF00CFA3) else Color(0xFFD4D4D8),
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onFeatureModeChanged(mode) }
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            if (batchCount > 0) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xFF00CFA3),
+                    modifier = Modifier.clickable { onOpenReorderPages() }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.Layers, contentDescription = null, tint = Color.Black, modifier = Modifier.size(15.dp))
+                        Text(
+                            text = "Review $batchCount Page${if (batchCount > 1) "s" else ""}",
+                            color = Color.Black,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            var showImportPickerSheet by remember { mutableStateOf(false) }
+
+            // Shutter Row: All Features (Left) | Large Shutter Button (Center) | Import Images + Import Files (Right)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Left Slot: All Features
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { onFeatureModeChanged(mode) }
-                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                            .clickable { onOpenAllFeatures() }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
-                        Text(
-                            text = mode,
-                            color = if (isSelected) Color(0xFF00FFA3) else Color.LightGray,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            fontSize = 12.sp
-                        )
-                        if (isSelected) {
-                            Box(
-                                modifier = Modifier
-                                    .padding(top = 2.dp)
-                                    .size(4.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF00FFA3))
-                            )
-                        }
+                        Icon(Icons.Default.Apps, contentDescription = "All Features", tint = Color.White, modifier = Modifier.size(24.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("All Features", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Normal)
                     }
                 }
-            }
 
-            // Reorder Scanned Batch Floating Pill (Visible when pages are scanned)
-            if (batchCount > 0) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color(0xFF00C853),
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .padding(bottom = 6.dp)
-                        .clickable { onOpenReorderPages() }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(Icons.Default.Layers, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                        Text(
-                            text = "Reorder $batchCount Page${if (batchCount > 1) "s" else ""}",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-            }
-
-            var showImportPickerSheet by remember { mutableStateOf(false) }
-
-            // Shutter Row (CamScanner / Edge Scanner layout: All Features | Shutter | Import Images | Import Files)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // 1. All Features
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onOpenAllFeatures() }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                ) {
-                    Icon(Icons.Default.GridView, contentDescription = "Features", tint = Color.White, modifier = Modifier.size(24.dp))
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text("All Features", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Medium)
-                }
-
-                // 2. Hikmahscanner Shutter Button
+                // Center Slot: Large White Shutter Circle inside Teal Ring
                 Box(
                     modifier = Modifier
-                        .size(68.dp)
+                        .size(72.dp)
                         .clip(CircleShape)
-                        .border(3.5.dp, Color(0xFF00FFA3), CircleShape)
-                        .padding(4.dp)
+                        .border(3.dp, Color(0xFF00CFA3), CircleShape)
+                        .padding(5.dp)
                         .clip(CircleShape)
-                        .background(Color.White)
+                        .background(Color(0xFFF3F4F6))
                         .testTag("camera_shutter_button")
                         .clickable {
                             val activeCorners = if (hasUserManuallyAdjusted) {
@@ -3713,41 +4284,50 @@ fun LiveCameraViewfinderView(
                             } else {
                                 onImageCaptured(createDocumentPreviewSample("Assignment"), activeCorners)
                             }
-                        },
-                    contentAlignment = Alignment.Center
+                        }
+                )
+
+                // Right Slot: Import Images & Import Files
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Box(
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF00FFA3).copy(alpha = 0.3f))
-                    )
-                }
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onOpenMultiImagePicker() }
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Default.AddPhotoAlternate, contentDescription = "Import Images", tint = Color.White, modifier = Modifier.size(22.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "Import\nImages",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
 
-                // 3. Import Images (Direct Gallery Auto-Crop Picker)
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onOpenMultiImagePicker() }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                ) {
-                    Icon(Icons.Default.PhotoLibrary, contentDescription = "Import Images", tint = Color.White, modifier = Modifier.size(24.dp))
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text("Import Images", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Medium)
-                }
-
-                // 4. Import Files (PDF & Documents)
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onImportPdfForReorder() }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                ) {
-                    Icon(Icons.Default.FolderOpen, contentDescription = "Import Files", tint = Color.White, modifier = Modifier.size(24.dp))
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text("Import Files", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Medium)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onImportMixedFilesForReorder() }
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Default.UploadFile, contentDescription = "Import Files", tint = Color.White, modifier = Modifier.size(22.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "Import\nFiles",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
 
@@ -4763,13 +5343,32 @@ fun HikmahscannerFilterStudioView(
     onRotateRight: () -> Unit,
     onReCrop: () -> Unit,
     onExtractOcr: () -> Unit,
+    onTranslateDocument: () -> Unit = {},
+    onSummarizeDocument: () -> Unit = {},
     onSignDocument: () -> Unit = {},
     onSmartErase: () -> Unit = {},
     onExportWord: () -> Unit = {},
+    onExportPpt: () -> Unit = {},
+    onExportExcel: () -> Unit = {},
+    watermarkConfig: ScannerWatermarkConfig = ScannerWatermarkConfig(),
+    pdfQualityMode: PdfQualityMode = PdfQualityMode.HD,
+    pdfPassword: String = "",
+    onOpenWatermark: () -> Unit = {},
+    onOpenPdfOptions: () -> Unit = {},
+    onParseReceipt: () -> Unit = {},
+    onDecodeQr: () -> Unit = {},
     onSaveCheckmark: () -> Unit,
     batchCount: Int = 0,
     onReorderBatch: () -> Unit = {}
 ) {
+    val previewBitmap = remember(currentBitmap, isComparing, watermarkConfig, batchCount) {
+        if (!isComparing && (watermarkConfig.enabled || watermarkConfig.showPageNumbers)) {
+            applyWatermarkAndPageNumber(currentBitmap, watermarkConfig, 0, batchCount + 1)
+        } else {
+            currentBitmap
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -4859,7 +5458,7 @@ fun HikmahscannerFilterStudioView(
                 elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
             ) {
                 Image(
-                    bitmap = currentBitmap.asImageBitmap(),
+                    bitmap = previewBitmap.asImageBitmap(),
                     contentDescription = "Scanned document page",
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Fit
@@ -5013,6 +5612,9 @@ fun HikmahscannerFilterStudioView(
                                         when (filter) {
                                             ScanFilter.ENHANCE -> Color(0xFFE0F7FA)
                                             ScanFilter.MAGIC_PRO -> Color(0xFFE8F5E9)
+                                            ScanFilter.TEST_PAPER -> Color(0xFFE1F5FE)
+                                            ScanFilter.WHITEBOARD -> Color(0xFFF0FDF4)
+                                            ScanFilter.DE_MOIRE -> Color(0xFFEDE9FE)
                                             ScanFilter.NO_SHADOW -> Color(0xFFFFF3E0)
                                             ScanFilter.NO_WATERMARK -> Color(0xFFF3E5F5)
                                             ScanFilter.BW -> Color(0xFFECEFF1)
@@ -5039,6 +5641,15 @@ fun HikmahscannerFilterStudioView(
                                     }
                                     ScanFilter.MAGIC_PRO -> {
                                         Text("AI+", fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32), fontSize = 13.sp)
+                                    }
+                                    ScanFilter.TEST_PAPER -> {
+                                        Text("📝", fontSize = 16.sp)
+                                    }
+                                    ScanFilter.WHITEBOARD -> {
+                                        Text("📋", fontSize = 16.sp)
+                                    }
+                                    ScanFilter.DE_MOIRE -> {
+                                        Text("🖥", fontSize = 16.sp)
                                     }
                                     ScanFilter.NO_SHADOW -> {
                                         Text("☀", fontSize = 18.sp, color = Color(0xFFE65100))
@@ -5154,10 +5765,74 @@ fun HikmahscannerFilterStudioView(
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable { onExportPpt() }
+                ) {
+                    Icon(Icons.Default.Slideshow, contentDescription = "To PPT", tint = Color(0xFFD84315), modifier = Modifier.size(22.dp))
+                    Text("To PPT", fontSize = 9.sp, color = Color(0xFFD84315), fontWeight = FontWeight.SemiBold)
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable { onExportExcel() }
+                ) {
+                    Icon(Icons.Default.TableChart, contentDescription = "To Excel", tint = Color(0xFF2E7D32), modifier = Modifier.size(22.dp))
+                    Text("To Excel", fontSize = 9.sp, color = Color(0xFF2E7D32), fontWeight = FontWeight.SemiBold)
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.clickable { onExtractOcr() }
                 ) {
                     Icon(Icons.Default.TextFields, contentDescription = "OCR", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
-                    Text("Extract Text", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurface)
+                    Text("OCR", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurface)
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable { onTranslateDocument() }
+                ) {
+                    Icon(Icons.Default.Translate, contentDescription = "Translate", tint = Color(0xFF00838F), modifier = Modifier.size(22.dp))
+                    Text("Translate", fontSize = 9.sp, color = Color(0xFF00838F), fontWeight = FontWeight.SemiBold)
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable { onSummarizeDocument() }
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = "Summary", tint = Color(0xFF00C853), modifier = Modifier.size(22.dp))
+                    Text("Summary", fontSize = 9.sp, color = Color(0xFF00C853), fontWeight = FontWeight.SemiBold)
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable { onOpenWatermark() }
+                ) {
+                    Icon(Icons.Default.VerifiedUser, contentDescription = "Watermark", tint = if (watermarkConfig.enabled) Color(0xFFDC2626) else Color(0xFF00838F), modifier = Modifier.size(22.dp))
+                    Text("Watermark", fontSize = 9.sp, color = if (watermarkConfig.enabled) Color(0xFFDC2626) else Color(0xFF00838F), fontWeight = FontWeight.SemiBold)
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable { onOpenPdfOptions() }
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = "PDF Lock", tint = if (pdfPassword.isNotBlank()) Color(0xFF1D4ED8) else MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
+                    Text(if (pdfPassword.isNotBlank()) "Locked" else pdfQualityMode.label.substringBefore(" "), fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable { onParseReceipt() }
+                ) {
+                    Icon(Icons.Default.ReceiptLong, contentDescription = "Receipt AI", tint = Color(0xFF059669), modifier = Modifier.size(22.dp))
+                    Text("Receipt", fontSize = 9.sp, color = Color(0xFF059669), fontWeight = FontWeight.SemiBold)
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable { onDecodeQr() }
+                ) {
+                    Icon(Icons.Default.QrCodeScanner, contentDescription = "QR Decode", tint = Color(0xFF00838F), modifier = Modifier.size(22.dp))
+                    Text("QR Scan", fontSize = 9.sp, color = Color(0xFF00838F), fontWeight = FontWeight.SemiBold)
                 }
 
                 Box(
@@ -5183,7 +5858,8 @@ fun HikmahscannerFilterStudioView(
 fun ScannerLibraryView(
     context: Context,
     savedDocsList: MutableList<ScannedDocument>,
-    onReorderDoc: (ScannedDocument) -> Unit = {}
+    onReorderDoc: (ScannedDocument) -> Unit = {},
+    onOpenPdfToolbox: () -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
@@ -5202,15 +5878,35 @@ fun ScannerLibraryView(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Search scanned documents or OCR text...") },
-            leadingIcon = { Icon(Icons.Default.Search, null) },
-            singleLine = true,
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp)
-        )
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search documents or OCR text...") },
+                leadingIcon = { Icon(Icons.Default.Search, null) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp)
+            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFF0284C7),
+                modifier = Modifier.clickable { onOpenPdfToolbox() }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Default.CallSplit, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Text("Merge/Split", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
 
         Row(
             modifier = Modifier

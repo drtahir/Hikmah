@@ -23,11 +23,15 @@ import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -551,6 +555,9 @@ object DocumentEdgeProcessor {
     enum class ScanFilter(val displayName: String, val description: String) {
         ENHANCE("Enhance", "Magic Color: pure white paper, deep ink & vivid colors"),
         MAGIC_PRO("Magic Pro", "AI+ Ultra-HD: razor sharp text edges with deep contrast"),
+        TEST_PAPER("Test Paper", "Removes colored pen ink & faint pencil handwriting"),
+        WHITEBOARD("Whiteboard", "Kills fluorescent glare & boosts marker clarity"),
+        DE_MOIRE("De-Moiré", "Eliminates screen pixel waves & monitor interference"),
         NO_SHADOW("No Shadow", "Smooth retinex shadow & gradient removal"),
         NO_WATERMARK("No Watermark", "Cleans watermarks, background stains, creases & yellowing"),
         BW("B&W Crisp", "Sauvola adaptive binary photocopy with zero noise"),
@@ -589,6 +596,9 @@ object DocumentEdgeProcessor {
             ScanFilter.ORIGINAL -> safe
             ScanFilter.ENHANCE -> applyMagicEnhance(safe)
             ScanFilter.MAGIC_PRO -> applyMagicPro(safe)
+            ScanFilter.TEST_PAPER -> applyTestPaper(safe)
+            ScanFilter.WHITEBOARD -> applyWhiteboard(safe)
+            ScanFilter.DE_MOIRE -> applyDeMoire(safe)
             ScanFilter.NO_SHADOW -> applyNoShadow(safe)
             ScanFilter.NO_WATERMARK -> applyNoWatermark(safe)
             ScanFilter.BW -> applyBlackAndWhite(safe)
@@ -1338,6 +1348,287 @@ object DocumentEdgeProcessor {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         out.setPixels(outPixels, 0, w, 0, 0, w, h)
         return out
+    }
+
+    /**
+     * Test Paper Mode (Erase Handwriting):
+     * Strips colored pen ink (blue, red, purple, highlighter) and light pencil strokes
+     * while preserving dense neutral-black printed exam questions sharply.
+     */
+    private fun applyTestPaper(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        val gridW = 28
+        val gridH = (28 * h / w).coerceIn(20, 40)
+        val bgGrid = buildIlluminationGrid(pixels, w, h, gridW, gridH)
+        val samplerX = GridSamplerX(w, gridW)
+        val invH = (gridH - 1).toFloat() / (h - 1).coerceAtLeast(1)
+
+        val outPixels = IntArray(w * h)
+        for (y in 0 until h) {
+            val posY = y * invH
+            val gy = posY.toInt().coerceIn(0, gridH - 2)
+            val fy = posY - gy
+            val oneMinusFy = 1f - fy
+            val topRow = gy * gridW
+            val btmRow = (gy + 1) * gridW
+            val yOffset = y * w
+
+            for (x in 0 until w) {
+                val gX = samplerX.gx[x]
+                val fX = samplerX.fx[x]
+                val top = bgGrid[topRow + gX] * (1f - fX) + bgGrid[topRow + gX + 1] * fX
+                val btm = bgGrid[btmRow + gX] * (1f - fX) + bgGrid[btmRow + gX + 1] * fX
+                val localBg = top * oneMinusFy + btm * fy
+                val gain = (250f / localBg).coerceIn(1.0f, 3.6f)
+
+                val c = pixels[yOffset + x]
+                val a = (c ushr 24) and 0xFF
+                val r = min(255f, ((c shr 16) and 0xFF) * gain)
+                val g = min(255f, ((c shr 8) and 0xFF) * gain)
+                val b = min(255f, (c and 0xFF) * gain)
+
+                val luma = (r * 0.299f + g * 0.587f + b * 0.114f)
+                val chroma = max(r, max(g, b)) - min(r, min(g, b))
+
+                outPixels[yOffset + x] = if (chroma > 22f || luma >= 132f) {
+                    (a shl 24) or 0x00FFFFFF
+                } else {
+                    val v = (if (luma < 85f) luma * 0.35f else (luma - 85f) * 1.45f).toInt().coerceIn(0, 255)
+                    (a shl 24) or (v shl 16) or (v shl 8) or v
+                }
+            }
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(outPixels, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    /**
+     * Whiteboard Mode:
+     * Neutralizes fluorescent ceiling glare hotspots into a clean matte surface
+     * while vividly saturating dry-erase marker strokes.
+     */
+    private fun applyWhiteboard(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        val gridW = 28
+        val gridH = (28 * h / w).coerceIn(20, 40)
+        val bgGrid = buildIlluminationGrid(pixels, w, h, gridW, gridH)
+        val samplerX = GridSamplerX(w, gridW)
+        val invH = (gridH - 1).toFloat() / (h - 1).coerceAtLeast(1)
+
+        val outPixels = IntArray(w * h)
+        for (y in 0 until h) {
+            val posY = y * invH
+            val gy = posY.toInt().coerceIn(0, gridH - 2)
+            val fy = posY - gy
+            val oneMinusFy = 1f - fy
+            val topRow = gy * gridW
+            val btmRow = (gy + 1) * gridW
+            val yOffset = y * w
+
+            for (x in 0 until w) {
+                val gX = samplerX.gx[x]
+                val fX = samplerX.fx[x]
+                val top = bgGrid[topRow + gX] * (1f - fX) + bgGrid[topRow + gX + 1] * fX
+                val btm = bgGrid[btmRow + gX] * (1f - fX) + bgGrid[btmRow + gX + 1] * fX
+                val localBg = top * oneMinusFy + btm * fy
+                val gain = (252f / localBg).coerceIn(0.85f, 3.4f)
+
+                val c = pixels[yOffset + x]
+                val a = (c ushr 24) and 0xFF
+                var r = min(255f, ((c shr 16) and 0xFF) * gain)
+                var g = min(255f, ((c shr 8) and 0xFF) * gain)
+                var b = min(255f, (c and 0xFF) * gain)
+
+                val luma = r * 0.299f + g * 0.587f + b * 0.114f
+                val chroma = max(r, max(g, b)) - min(r, min(g, b))
+
+                if (luma > 205f && chroma < 24f) {
+                    r = 252f; g = 253f; b = 255f
+                } else if (chroma >= 24f) {
+                    val mean = (r + g + b) / 3f
+                    val boost = 1.65f
+                    r = (mean + (r - mean) * boost).coerceIn(0f, 255f)
+                    g = (mean + (g - mean) * boost).coerceIn(0f, 255f)
+                    b = (mean + (b - mean) * boost).coerceIn(0f, 255f)
+                } else {
+                    r *= 0.55f
+                    g *= 0.55f
+                    b *= 0.55f
+                }
+
+                outPixels[yOffset + x] = (a shl 24) or (r.toInt() shl 16) or (g.toInt() shl 8) or b.toInt()
+            }
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(outPixels, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    /**
+     * Anti-Moiré Screen Mode:
+     * Removes rainbow RGB monitor sub-pixel waves & diagonal screen ripples via
+     * spatial chrominance smoothing while preserving legible sharp text.
+     */
+    private fun applyDeMoire(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        val outPixels = IntArray(w * h)
+        for (y in 0 until h) {
+            val yOffset = y * w
+            for (x in 0 until w) {
+                var sumY = 0f
+                var sumCb = 0f
+                var sumCr = 0f
+                var count = 0
+                for (dy in -2..2) {
+                    val yy = (y + dy).coerceIn(0, h - 1)
+                    val rOff = yy * w
+                    for (dx in -2..2) {
+                        val xx = (x + dx).coerceIn(0, w - 1)
+                        val c = pixels[rOff + xx]
+                        val rr = (c shr 16) and 0xFF
+                        val gg = (c shr 8) and 0xFF
+                        val bb = c and 0xFF
+                        sumY += rr * 0.299f + gg * 0.587f + bb * 0.114f
+                        sumCb += (bb - gg)
+                        sumCr += (rr - gg)
+                        count++
+                    }
+                }
+                val c = pixels[yOffset + x]
+                val a = (c ushr 24) and 0xFF
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                val centerY = r * 0.299f + g * 0.587f + b * 0.114f
+                val avgY = sumY / count
+                val smoothY = centerY * 0.65f + avgY * 0.35f
+                val finalY = when {
+                    smoothY > 195f -> min(255f, smoothY * 1.12f)
+                    smoothY < 110f -> smoothY * 0.72f
+                    else -> smoothY
+                }
+                val avgCb = (sumCb / count) * 0.75f
+                val avgCr = (sumCr / count) * 0.75f
+                val nr = (finalY + avgCr * 0.58f).toInt().coerceIn(0, 255)
+                val ng = (finalY - avgCr * 0.28f - avgCb * 0.18f).toInt().coerceIn(0, 255)
+                val nb = (finalY + avgCb * 0.58f).toInt().coerceIn(0, 255)
+                outPixels[yOffset + x] = (a shl 24) or (nr shl 16) or (ng shl 8) or nb
+            }
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(outPixels, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    /**
+     * Book Spread Dewarping & Spine Center-Shadow Removal:
+     * Compensates the central spine shadow gradient and gently flattens curved book
+     * lines near the binding seam before splitting into clean Left & Right pages.
+     */
+    fun dewarpAndSplitBookSpread(spread: Bitmap): Pair<Bitmap, Bitmap> {
+        val safe = if (spread.config != Bitmap.Config.ARGB_8888) {
+            spread.copy(Bitmap.Config.ARGB_8888, false)
+        } else {
+            spread
+        }
+        val w = safe.width
+        val h = safe.height
+        val srcPixels = IntArray(w * h)
+        safe.getPixels(srcPixels, 0, w, 0, 0, w, h)
+
+        val mid = w / 2f
+        val spineHalfW = w * 0.17f
+        val curveAmp = max(4f, h * 0.028f)
+
+        var outerSum = 0f
+        var outerSamples = 0
+        val yStart = (h * 0.15f).toInt()
+        val yEnd = (h * 0.85f).toInt()
+        for (y in yStart until yEnd step 8) {
+            for (xFrac in floatArrayOf(0.15f, 0.25f, 0.75f, 0.85f)) {
+                val sx = (w * xFrac).toInt().coerceIn(0, w - 1)
+                val c = srcPixels[y * w + sx]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                val lum = r * 0.299f + g * 0.587f + b * 0.114f
+                if (lum > 150f) {
+                    outerSum += lum
+                    outerSamples++
+                }
+            }
+        }
+        val outerWhite = if (outerSamples > 0) (outerSum / outerSamples).coerceIn(200f, 252f) else 235f
+
+        val colGain = FloatArray(w)
+        for (x in 0 until w) {
+            val dist = abs(x - mid)
+            if (dist > spineHalfW) {
+                colGain[x] = 1.0f
+            } else {
+                var sumTop = 0f
+                var maxBand = 0f
+                var cnt = 0
+                for (y in (h * 0.1f).toInt() until (h * 0.9f).toInt() step 6) {
+                    val c = srcPixels[y * w + x]
+                    val r = (c shr 16) and 0xFF
+                    val g = (c shr 8) and 0xFF
+                    val b = c and 0xFF
+                    val lum = r * 0.299f + g * 0.587f + b * 0.114f
+                    if (lum > 90f) {
+                        sumTop += lum
+                        cnt++
+                        if (lum > maxBand) maxBand = lum
+                    }
+                }
+                val colWhite = if (cnt > 0) (sumTop / cnt) * 0.5f + maxBand * 0.5f else (if (maxBand > 0f) maxBand else 180f)
+                val prox = cos(((dist / spineHalfW) * (PI / 2.0))).toFloat()
+                val rawGain = if (colWhite > 50f) outerWhite / colWhite else 1.0f
+                colGain[x] = (1.0f + (rawGain - 1.0f) * prox).coerceIn(1.0f, 2.15f)
+            }
+        }
+
+        val outPixels = IntArray(w * h)
+        for (x in 0 until w) {
+            val dist = abs(x - mid)
+            val spineFactor = if (dist < spineHalfW) (1f - dist / spineHalfW).toDouble().pow(1.6).toFloat() else 0f
+            val gain = colGain[x]
+
+            for (y in 0 until h) {
+                val vNorm = y.toFloat() / (h - 1).coerceAtLeast(1)
+                val bow = curveAmp * spineFactor * sin(vNorm * PI).toFloat()
+                val sy = (y - (if (vNorm < 0.5f) -bow * 0.45f else bow * 0.45f)).roundToInt().coerceIn(0, h - 1)
+                val c = srcPixels[sy * w + x]
+                val a = (c ushr 24) and 0xFF
+                val r = (((c shr 16) and 0xFF) * gain).toInt().coerceIn(0, 255)
+                val g = (((c shr 8) and 0xFF) * gain).toInt().coerceIn(0, 255)
+                val b = ((c and 0xFF) * gain).toInt().coerceIn(0, 255)
+                outPixels[y * w + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+
+        val dewarped = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        dewarped.setPixels(outPixels, 0, w, 0, 0, w, h)
+
+        val midPx = (w / 2).coerceAtLeast(10)
+        val trim = min(6, (w * 0.004f).toInt())
+        val left = Bitmap.createBitmap(dewarped, 0, 0, (midPx - trim).coerceAtLeast(1), h)
+        val rightStart = (midPx + trim).coerceAtMost(w - 2)
+        val right = Bitmap.createBitmap(dewarped, rightStart, 0, (w - rightStart).coerceAtLeast(1), h)
+        return Pair(left, right)
     }
 
     // =========================================================================

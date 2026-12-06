@@ -72,6 +72,17 @@ android {
   androidResources {
     noCompress += "tflite"
   }
+  packaging {
+    resources {
+      excludes += listOf(
+        "META-INF/DEPENDENCIES",
+        "META-INF/LICENSE",
+        "META-INF/LICENSE.txt",
+        "META-INF/NOTICE",
+        "META-INF/NOTICE.txt"
+      )
+    }
+  }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   lint {
     checkReleaseBuilds = false
@@ -133,6 +144,7 @@ dependencies {
   implementation("net.zetetic:android-database-sqlcipher:4.5.4")
   implementation("androidx.sqlite:sqlite-ktx:2.4.0")
   implementation("androidx.work:work-runtime-ktx:2.9.0")
+  implementation("com.tom-roush:pdfbox-android:2.0.27.0")
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

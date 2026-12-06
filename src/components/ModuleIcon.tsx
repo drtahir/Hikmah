@@ -1,10 +1,10 @@
 import React from 'react';
 import {
   TrendingDown, TrendingUp, Receipt, Landmark, Users, ArrowRightLeft, Target, CreditCard,
-  FileText, Camera, PenTool, Printer, Table, Building2, Stethoscope, FileCheck,
+  FileText, Camera, PenTool, Printer, Table, Building2, Stethoscope, FileCheck, CalendarCheck2,
   Calculator, Shuffle, QrCode, Barcode, Clock, KeyRound, Binary, Video,
   BookMarked, Timer, Calendar, Activity, GraduationCap, Droplet, Microscope, HeartPulse,
-  Award, Compass, BookOpen, Pill, ScanLine, FileSpreadsheet, FileType2, Minimize2,
+  Award, Compass, BookOpen, Pill, ScanLine, FileSpreadsheet, FileType2, Minimize2, FileEdit,
   Scan, Image as ImageIcon, Shield, ShieldAlert, Brush, Scissors, Lock, FolderLock,
   SearchCode, Sparkles, KeyRound as PinIcon, AppWindow, LockKeyhole, NotebookPen, Trash2,
   ShieldCheck, Wifi, PhoneForwarded, Fingerprint, UsersRound
@@ -29,6 +29,7 @@ export const ModuleIcon: React.FC<ModuleIconProps> = ({ id, className = 'w-5 h-5
     case 'pdftools': return <Minimize2 className={className} />;
     case 'pdf2word': return <FileType2 className={className} />;
     case 'pdf_sign_redact': return <PenTool className={className} />;
+    case 'pdf_editor': return <FileEdit className={className} />;
     case 'img2pdf': return <FileText className={className} />;
     case 'img2xls': return <FileSpreadsheet className={className} />;
     case 'img2word': return <FileType2 className={className} />;
@@ -40,6 +41,7 @@ export const ModuleIcon: React.FC<ModuleIconProps> = ({ id, className = 'w-5 h-5
     case 'assignment_ocr': return <PenTool className={className} />;
     case 'invoice': return <Printer className={className} />;
     case 'hospital_clerk': return <Building2 className={className} />;
+    case 'leave_manager': return <CalendarCheck2 className={className} />;
     case 'duty_rota': return <Table className={className} />;
     case 'stamp_sign': return <FileCheck className={className} />;
 

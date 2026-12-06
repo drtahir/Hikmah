@@ -31,10 +31,12 @@ import com.drtahir.studentkit.ui.screens.*
 import com.drtahir.studentkit.ui.theme.MyApplicationTheme
 import com.drtahir.studentkit.viewmodel.Screen
 import com.drtahir.studentkit.viewmodel.StudentKitViewModel
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PDFBoxResourceLoader.init(applicationContext)
         enableEdgeToEdge()
         setContent {
             val viewModel: StudentKitViewModel = viewModel()
@@ -68,7 +70,7 @@ fun MainAppContainer(viewModel: StudentKitViewModel) {
             is Screen.LoanTracker, is Screen.SavingsGoals, is Screen.FinanceReportAndBackup -> 1
             is Screen.CvBuilder, is Screen.ImageToPdf, is Screen.ImageToXls, is Screen.ImageToWord,
             is Screen.DocumentScanner, is Screen.IdCardScanner, is Screen.PassportScanner,
-            is Screen.PdfTools, is Screen.PdfToWord, is Screen.PdfSignRedact, is Screen.InvoiceGenerator, is Screen.HospitalClerkAdmin, is Screen.SignaturePad, is Screen.DutyRotaCreator -> 2
+            is Screen.PdfTools, is Screen.PdfToWord, is Screen.PdfSignRedact, is Screen.PdfEditor, is Screen.InvoiceGenerator, is Screen.HospitalClerkAdmin, is Screen.LeaveManager, is Screen.SignaturePad, is Screen.DutyRotaCreator -> 2
             is Screen.Calculator, is Screen.UnitConverter, is Screen.QrGenerator, is Screen.BarcodeGenerator,
             is Screen.QrScanner, is Screen.PasswordManager,
             is Screen.ImageTools, is Screen.VideoAudioStudio, is Screen.AgeCalculator, is Screen.IntruderGuard, is Screen.WatermarkStudio, is Screen.BackgroundEraser,
@@ -228,7 +230,7 @@ fun MainAppContainer(viewModel: StudentKitViewModel) {
                     is Screen.CvBuilder -> DocumentHubScreen(viewModel = viewModel, title = "CV & Resume Builder") {
                         CvBuilderScreen(viewModel = viewModel)
                     }
-                    is Screen.DocumentScanner -> DocumentHubScreen(viewModel = viewModel, title = "Document Edge Scanner") {
+                    is Screen.DocumentScanner -> {
                         DocumentScannerScreenNew(viewModel = viewModel)
                     }
                     is Screen.IdCardScanner -> DocumentHubScreen(viewModel = viewModel, title = "ID Card Dual Scanner") {
@@ -252,11 +254,17 @@ fun MainAppContainer(viewModel: StudentKitViewModel) {
                     is Screen.PdfSignRedact -> DocumentHubScreen(viewModel = viewModel, title = "PDF Sign, Redact & Word→PDF") {
                         PdfSignRedactScreen(viewModel = viewModel)
                     }
+                    is Screen.PdfEditor -> DocumentHubScreen(viewModel = viewModel, title = "PDF Editor Pro (Vector & Forms)") {
+                        PdfEditorScreen(viewModel = viewModel)
+                    }
                     is Screen.InvoiceGenerator -> {
                         InvoiceGeneratorScreen(viewModel = viewModel)
                     }
                     is Screen.HospitalClerkAdmin -> DocumentHubScreen(viewModel = viewModel, title = "Health Dept & Hospital Clerical Kit") {
                         HospitalClericalAdminScreen(viewModel = viewModel)
+                    }
+                    is Screen.LeaveManager -> {
+                        LeaveManagerScreen(viewModel = viewModel)
                     }
                     is Screen.DutyRotaCreator -> {
                         DutyRotaCreatorScreen(viewModel = viewModel)
@@ -497,8 +505,10 @@ fun CategoryModuleSheet(
                 CategoryModuleItem("PDF Tool Suite", "14-in-1: Compress, Word (.docx), merge, split, lock", "14-IN-1", Icons.Default.Compress, Color(0xFFEF6C00), Screen.PdfTools),
                 CategoryModuleItem("PDF to Word", "Convert any PDF to editable Word (.docx)", "DOCX", Icons.Default.Description, Color(0xFF1E88E5), Screen.PdfToWord),
                 CategoryModuleItem("PDF Sign & Word→PDF", "Sign, redact blackout & convert Word/TXT to PDF", "SIGN/REDACT", Icons.Default.Draw, Color(0xFF0D47A1), Screen.PdfSignRedact),
+                CategoryModuleItem("PDF Editor Pro", "Vector edit, AcroForms, text select, sign & page organizer", "VECTOR PRO", Icons.Default.EditNote, Color(0xFF1565C0), Screen.PdfEditor),
                 CategoryModuleItem("OmniPOS Invoice", "Create professional PDF invoices", "INVOICES", Icons.Default.Receipt, Color(0xFF00838F), Screen.InvoiceGenerator),
                 CategoryModuleItem("Hospital Clerk Kit", "Health Dept letters, rosters, show causes & orders", "GOVT KP", Icons.Default.LocalHospital, Color(0xFF00796B), Screen.HospitalClerkAdmin),
+                CategoryModuleItem("Leave Manager Pro", "Org employee daily leaves, monthly PDF & WhatsApp share", "ORG HR", Icons.Default.EventAvailable, Color(0xFF6D28D9), Screen.LeaveManager),
                 CategoryModuleItem("Duty Rota Creator", "Official Word (.docx) & PDF rosters with logo & stamp", "WORD DOCX", Icons.Default.TableChart, Color(0xFF0D47A1), Screen.DutyRotaCreator),
                 CategoryModuleItem("Stamp & Sign", "Freehand draw signature & stamp docs", "STAMP", Icons.Default.Gesture, Color(0xFF1976D2), Screen.SignaturePad)
             )
@@ -792,7 +802,9 @@ fun DocumentSubChoicesHub(
         Pair("PDF Tools", Screen.PdfTools),
         Pair("PDF to Word", Screen.PdfToWord),
         Pair("PDF Sign/Redact", Screen.PdfSignRedact),
+        Pair("PDF Editor Pro", Screen.PdfEditor),
         Pair("OmniPOS Hub", Screen.InvoiceGenerator),
+        Pair("Leave Manager", Screen.LeaveManager),
         Pair("Stamp & Sign", Screen.SignaturePad)
     )
 

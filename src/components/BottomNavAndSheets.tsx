@@ -312,8 +312,12 @@ export const DedicatedScreenFooter: React.FC<DedicatedScreenFooterProps> = ({
   currentScreen,
   onNavigate,
 }) => {
-  // Dashboard uses BottomNavBar; InvoiceGenerator renders its own 6-tab OmniPOS footer
-  if (currentScreen === 'Dashboard' || currentScreen === 'InvoiceGenerator') {
+  // Dashboard uses BottomNavBar; InvoiceGenerator and DocumentScanner render clean full-screen without footer menu
+  if (
+    currentScreen === 'Dashboard' ||
+    currentScreen === 'InvoiceGenerator' ||
+    currentScreen === 'DocumentScanner'
+  ) {
     return null;
   }
 
