@@ -14,8 +14,9 @@ android {
     applicationId = "com.studentkit.buner"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+    versionCode = 1 + ciRunNumber
+    versionName = "1.$ciRunNumber"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -26,7 +27,7 @@ android {
       val releaseKeystoreFile = file(keystorePath)
       val releaseStorePassword = System.getenv("STORE_PASSWORD")?.takeIf { it.isNotBlank() }
       val releaseKeyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "upload"
-      val releaseKeyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+      val releaseKeyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: releaseStorePassword
 
       if (releaseKeystoreFile.exists() && releaseKeystoreFile.length() > 0L &&
           releaseStorePassword != null && releaseKeyPassword != null) {
